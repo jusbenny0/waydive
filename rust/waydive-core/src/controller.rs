@@ -711,4 +711,35 @@ mod tests {
         assert!(o.detail.contains("'Open'"), "{}", o.detail);
         assert_eq!(fake.calls(), ["action 1", "click 50,50 left 1"]);
     }
+
+    #[test]
+    fn allowed_dry_run_does_not_leak_text() {
+        let (c, f, audit, asked) = make("org.kde.konsole", true, true);
+        c.observe(400).unwrap();
+        let o = c.type_text("hunter2", None, false, "auto").unwrap();
+        assert!(o.ok && o.detail.contains("dry-run"), "{}", o.detail);
+        assert_eq!(*asked.lock().unwrap(), 1, "terminal asks even in a dry run");
+        assert!(!audit.dump().contains("hunter2") && !o.detail.contains("hunter2"));
+        assert!(f.calls().is_empty());
+    }
+
+    #[test]
+    fn focused_password_field_needs_confirmation() {
+        let mut pw = node(1, "password text", "", (0.0, 0.0, 100.0, 20.0), &["focused"]);
+        pw.editable = true;
+        let fake = Fake::new("org.kde.dolphin", vec![pw]);
+        let c = Controller::new(fake.clone(), Box::new(Answer(false, Arc::new(M::new(0)))), Box::new(MemoryAudit::default()), false);
+        c.observe(400).unwrap();
+        assert!(matches!(c.type_text("hunter2", None, false, "auto"), Err(Error::Denied(_))), "no element id: focused node is used");
+        assert!(matches!(c.key("enter"), Err(Error::Denied(_))));
+        assert!(fake.calls().is_empty());
+    }
+
+    #[test]
+    fn safe_action_needs_no_confirmation() {
+        let (c, _, _, asked) = make("org.kde.dolphin", false, false);
+        c.observe(400).unwrap();
+        assert!(c.click(Some(1), None, "left", 1).unwrap().ok);
+        assert_eq!(*asked.lock().unwrap(), 0);
+    }
 }
