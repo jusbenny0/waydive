@@ -1,6 +1,9 @@
 # Rust rewrite: plan
 
-Status 20. 12. 2026: plan plus part 1 (core crate). The Python version stays
+Status 20. 12. 2026: part 1 (core) done; part 2 (perception) in progress:
+tree model, filter and render ported and tested (`waydive-core::tree`, same
+output as Python), AT-SPI reader over D-Bus compiles (`waydive-desktop`) but
+has not run against a live desktop yet. KWin geometry over D-Bus is next.
 the reference until the Rust one does everything it does.
 
 ## Why Rust (what actually improves)

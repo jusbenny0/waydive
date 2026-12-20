@@ -1,0 +1,11 @@
+[package]
+name = "waydive-desktop"
+description = "Linux/KDE desktop access for Waydive: AT-SPI tree reading"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+waydive-core = { path = "../waydive-core" }
+atspi = { version = "0.30", default-features = false, features = ["proxies", "connection", "tokio"] }
+tokio = { version = "1", features = ["rt", "macros"] }

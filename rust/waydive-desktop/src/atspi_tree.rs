@@ -1,0 +1,213 @@
+//! Read the AT-SPI tree of a window over D-Bus (pure Rust, `atspi` + `zbus`).
+//!
+//! Port of `snapshot()` in `src/waydive/atspi.py`. The reader builds a
+//! platform-independent [`RawNode`] tree; filtering, numbering and the
+//! coordinate conversion live in `waydive_core::tree` and are unit tested.
+//!
+//! Not run against a live desktop yet: that needs the accessibility bus
+//! switched on, which only happens with the user's go-ahead.
+
+use atspi::proxy::accessible::{AccessibleProxy, ObjectRefExt};
+use atspi::proxy::action::ActionProxy;
+use atspi::proxy::component::ComponentProxy;
+use atspi::proxy::text::TextProxy;
+use atspi::zbus;
+use atspi::{AccessibilityConnection, CoordType, Interface, ObjectRefOwned, State, StateSet};
+use std::collections::BTreeSet;
+use waydive_core::geometry::{Rect, WindowFrame};
+use waydive_core::tree::{flatten, Limits, RawNode, Snapshot};
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+/// Turns `org.a11y.Status.IsEnabled` on and restores the previous value.
+/// Call [`A11ySwitch::restore`] when done (async, so not in `Drop`).
+pub struct A11ySwitch {
+    previous: bool,
+}
+
+impl A11ySwitch {
+    pub async fn enable() -> Result<Self> {
+        let previous = atspi::connection::read_session_accessibility().await?;
+        if !previous {
+            atspi::connection::set_session_accessibility(true).await?;
+        }
+        Ok(Self { previous })
+    }
+
+    pub async fn restore(self) -> Result<()> {
+        if !self.previous {
+            atspi::connection::set_session_accessibility(false).await?;
+        }
+        Ok(())
+    }
+}
+
+/// State names as the core expects them.
+pub fn state_names(ss: StateSet) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for (st, label) in [
+        (State::Focused, "focused"),
+        (State::Checked, "checked"),
+        (State::Selected, "selected"),
+        (State::Expanded, "expanded"),
+        (State::Showing, "showing"),
+        (State::Active, "active"),
+        (State::Editable, "editable"),
+    ] {
+        if ss.contains(st) {
+            out.insert(label.to_string());
+        }
+    }
+    if !ss.contains(State::Enabled) {
+        out.insert("disabled".to_string());
+    }
+    out
+}
+
+pub struct Reader {
+    conn: AccessibilityConnection,
+}
+
+impl Reader {
+    pub async fn connect() -> Result<Self> {
+        Ok(Self { conn: AccessibilityConnection::new().await? })
+    }
+
+    fn bus(&self) -> &zbus::Connection {
+        self.conn.connection()
+    }
+
+    async fn proxy<'a>(&'a self, r: &'a ObjectRefOwned) -> Result<AccessibleProxy<'a>> {
+        Ok(r.as_accessible_proxy(self.bus()).await?)
+    }
+
+    /// AT-SPI application for a process id.
+    pub async fn find_app(&self, pid: u32) -> Result<Option<ObjectRefOwned>> {
+        let root = self.conn.root_accessible_on_registry().await?;
+        let dbus = zbus::fdo::DBusProxy::new(self.bus()).await?;
+        for app in root.get_children().await? {
+            let Some(name) = app.name() else { continue };
+            let bus_name = zbus::names::BusName::Unique(name.clone());
+            if let Ok(p) = dbus.get_connection_unix_process_id(bus_name).await {
+                if p == pid {
+                    return Ok(Some(app));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Toplevel that is active, else the first showing one.
+    pub async fn active_frame(&self, app: &ObjectRefOwned) -> Result<Option<ObjectRefOwned>> {
+        let app = self.proxy(app).await?;
+        let mut fallback = None;
+        for top in app.get_children().await? {
+            let Ok(p) = self.proxy(&top).await else { continue };
+            let Ok(ss) = p.get_state().await else { continue };
+            if ss.contains(State::Active) {
+                return Ok(Some(top));
+            }
+            if fallback.is_none() && ss.contains(State::Showing) {
+                fallback = Some(top);
+            }
+        }
+        Ok(fallback)
+    }
+
+    async fn extents(&self, r: &ObjectRefOwned) -> Option<Rect> {
+        let name = r.name()?.clone();
+        let comp = ComponentProxy::builder(self.bus()).destination(name).ok()?.path(r.path().clone()).ok()?.build().await.ok()?;
+        let (x, y, w, h) = comp.get_extents(CoordType::Window).await.ok()?;
+        Some(Rect::new(x as f64, y as f64, w as f64, h as f64))
+    }
+
+    async fn actions(&self, r: &ObjectRefOwned) -> Vec<String> {
+        let Some(name) = r.name().cloned() else { return vec![] };
+        let Ok(b) = ActionProxy::builder(self.bus()).destination(name) else { return vec![] };
+        let Ok(b) = b.path(r.path().clone()) else { return vec![] };
+        let Ok(act) = b.build().await else { return vec![] };
+        act.get_actions().await.map(|a| a.into_iter().map(|x| x.name).collect()).unwrap_or_default()
+    }
+
+    async fn text(&self, r: &ObjectRefOwned) -> String {
+        let Some(name) = r.name().cloned() else { return String::new() };
+        let Ok(b) = TextProxy::builder(self.bus()).destination(name) else { return String::new() };
+        let Ok(b) = b.path(r.path().clone()) else { return String::new() };
+        let Ok(t) = b.build().await else { return String::new() };
+        let n = t.character_count().await.unwrap_or(0).min(200);
+        t.get_text(0, n).await.unwrap_or_default()
+    }
+
+    /// Read one subtree into a [`RawNode`]; hidden subtrees are cut early.
+    pub async fn read(&self, r: &ObjectRefOwned, depth: u32, limits: &Limits, budget: &mut usize) -> Option<RawNode> {
+        if depth > limits.max_depth || *budget == 0 {
+            return None;
+        }
+        *budget -= 1;
+        let p = self.proxy(r).await.ok()?;
+        let states = state_names(p.get_state().await.ok()?);
+        if !states.contains("showing") {
+            return Some(RawNode { states, ..Default::default() });
+        }
+        let role = p.get_role_name().await.unwrap_or_default();
+        let name = p.name().await.unwrap_or_default();
+        let ifaces = p.get_interfaces().await.unwrap_or_default();
+        let editable_iface = ifaces.contains(Interface::EditableText);
+        let mut node = RawNode {
+            local: self.extents(r).await,
+            actions: if ifaces.contains(Interface::Action) { self.actions(r).await } else { vec![] },
+            text: if editable_iface && role != "password text" && ifaces.contains(Interface::Text) {
+                self.text(r).await
+            } else {
+                String::new()
+            },
+            handle: format!("{}{}", r.name_as_str().unwrap_or(""), r.path_as_str()),
+            role,
+            name,
+            states,
+            editable_iface,
+            children: vec![],
+        };
+        for c in p.get_children().await.unwrap_or_default() {
+            if let Some(child) = Box::pin(self.read(&c, depth + 1, limits, budget)).await {
+                node.children.push(child);
+            }
+        }
+        Some(node)
+    }
+
+    /// Snapshot of the window owned by `pid`, whose KWin frame is `frame`.
+    pub async fn snapshot(&self, pid: u32, title: &str, wm_class: &str, frame: Rect, limits: &Limits) -> Result<Snapshot> {
+        let mut snap = Snapshot { window_title: title.into(), app: wm_class.into(), ..Default::default() };
+        let Some(app) = self.find_app(pid).await? else { return Ok(snap) };
+        if let Ok(p) = self.proxy(&app).await {
+            snap.app = p.name().await.unwrap_or_else(|_| wm_class.into());
+        }
+        let Some(top) = self.active_frame(&app).await? else { return Ok(snap) };
+        let client = self.extents(&top).await;
+        let wf = WindowFrame { frame, client_width: client.map(|c| c.w), client_height: client.map(|c| c.h) };
+        // Read more than max_nodes: hidden and non-interactive nodes are filtered later.
+        let mut budget = limits.max_nodes * 8;
+        if let Some(raw) = self.read(&top, 0, limits, &mut budget).await {
+            let (nodes, truncated) = flatten(&raw, &wf, limits);
+            snap.nodes = nodes;
+            snap.truncated = truncated || budget == 0;
+        }
+        snap.frame = Some(wf);
+        Ok(snap)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn states_map_to_core_names() {
+        let ss: StateSet = [State::Showing, State::Focused, State::Enabled].into_iter().collect();
+        let names = state_names(ss);
+        assert!(names.contains("showing") && names.contains("focused") && !names.contains("disabled"));
+        let ss: StateSet = [State::Showing].into_iter().collect();
+        assert!(state_names(ss).contains("disabled"));
+    }
+}
