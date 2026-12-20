@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+bench-results/
+*.png
+*.jpg
+!docs/img/*.png
+.env
+*.key
+rust/target/
