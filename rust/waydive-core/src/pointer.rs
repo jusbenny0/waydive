@@ -28,8 +28,12 @@ impl Default for LoopConfig {
     }
 }
 
+pub const INTERFERENCE: &str = "the pointer was moved by someone else";
+
 /// Move the pointer to (tx, ty) in global logical coordinates.
-/// Returns the final position, or an error if it did not converge.
+/// Returns the final position, or an error if it did not converge or the
+/// user moved the mouse meanwhile (seen live on 20. 12. 2026: a click then
+/// lands somewhere else, e.g. in the panel). Callers must not click on error.
 pub fn move_to(io: &mut impl PointerIo, tx: i64, ty: i64, cfg: &LoopConfig) -> Result<(i64, i64), String> {
     let mut gain = cfg.initial_gain;
     let (mut x, mut y) = io.position()?;
@@ -37,7 +41,13 @@ pub fn move_to(io: &mut impl PointerIo, tx: i64, ty: i64, cfg: &LoopConfig) -> R
     for _ in 0..cfg.max_iter {
         let (dx, dy) = (tx - x, ty - y);
         if dx.abs() <= cfg.tolerance && dy.abs() <= cfg.tolerance {
-            return Ok((x, y));
+            // Re-read once: a hand on the mouse shows up as drift after arrival.
+            io.settle();
+            let (fx, fy) = io.position()?;
+            if (fx - x).abs() > cfg.tolerance + 1 || (fy - y).abs() > cfg.tolerance + 1 {
+                return Err(format!("{INTERFERENCE}: it drifted from ({x},{y}) to ({fx},{fy}) after arriving; not clicking"));
+            }
+            return Ok((fx, fy));
         }
         let mut cx = (dx as f64 / gain).round() as i64;
         let mut cy = (dy as f64 / gain).round() as i64;
@@ -52,6 +62,12 @@ pub fn move_to(io: &mut impl PointerIo, tx: i64, ty: i64, cfg: &LoopConfig) -> R
         let (nx, ny) = io.position()?;
         let commanded = cx.abs() + cy.abs();
         let actual = (nx - x).abs() + (ny - y).abs();
+        // Acceleration scales a move but never reverses it or multiplies it
+        // beyond the gain clamp: anything else is another input device.
+        let along = cx * (nx - x) + cy * (ny - y);
+        if commanded > 3 && (along < 0 || actual > 4 * commanded + 8) {
+            return Err(format!("{INTERFERENCE}: moved ({},{}) for a command of ({cx},{cy}); not clicking", nx - x, ny - y));
+        }
         if commanded > 3 && actual > 0 {
             gain = (actual as f64 / commanded as f64).clamp(0.5, 4.0);
         }
@@ -124,5 +140,43 @@ mod tests {
         let mut c = Count(0);
         assert!(move_to(&mut c, 50, 50, &LoopConfig::default()).is_err());
         assert_eq!(c.0, 2, "gives up after two moves without progress");
+    }
+
+    /// A fake screen plus a hand on the mouse that adds its own motion.
+    struct Hand {
+        s: FakeScreen,
+        push: Vec<(i64, i64)>,
+        reads: u32,
+        push_on_read: u32,
+    }
+    impl PointerIo for Hand {
+        fn position(&mut self) -> Result<(i64, i64), String> {
+            self.reads += 1;
+            if self.reads >= self.push_on_read {
+                if let Some((dx, dy)) = self.push.pop() {
+                    self.s.x += dx;
+                    self.s.y += dy;
+                }
+            }
+            self.s.position()
+        }
+        fn move_relative(&mut self, dx: i64, dy: i64) -> Result<(), String> {
+            self.s.move_relative(dx, dy)
+        }
+    }
+
+    #[test]
+    fn user_moving_the_mouse_is_detected() {
+        // pulled the other way during the first big move
+        let mut h = Hand { s: FakeScreen { x: 100, y: 100, moves: 0 }, push: vec![(-2000, -1000)], reads: 0, push_on_read: 2 };
+        let e = move_to(&mut h, 1500, 900, &LoopConfig::default()).unwrap_err();
+        assert!(e.starts_with(INTERFERENCE), "{e}");
+        // nudged after arriving: the final re-read catches it
+        let mut h = Hand { s: FakeScreen { x: 1500, y: 900, moves: 0 }, push: vec![(30, 0)], reads: 0, push_on_read: 2 };
+        let e = move_to(&mut h, 1500, 900, &LoopConfig::default()).unwrap_err();
+        assert!(e.contains("drifted"), "{e}");
+        // a steady hand: no false alarm
+        let mut h = Hand { s: FakeScreen { x: 10, y: 10, moves: 0 }, push: vec![], reads: 0, push_on_read: 0 };
+        assert!(move_to(&mut h, 2000, 1200, &LoopConfig::default()).is_ok());
     }
 }
