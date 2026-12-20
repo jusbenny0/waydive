@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Live tests of the Rust rewrite on the real KDE desktop. They move the real
+# mouse and keyboard: run only with Adam's OK, on the laptop screen (eDP-1).
+#
+#   scripts/live-tests.sh --live [section ...]
+#   sections: parity popup a11y pointer paste bench confirm model (default: all but confirm, model)
+#
+# Results: live-results/<time>/ (outputs, screenshots, summary.txt).
+# Checklist and what to look for: docs/live-tests.md
+set -u
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+if [[ "${1:-}" != "--live" ]]; then
+    echo "Refusing to run: these tests take over the mouse and keyboard."
+    echo "Usage: $0 --live [parity popup a11y pointer paste bench confirm model]"
+    exit 2
+fi
+shift
+SECTIONS=("$@")
+[[ ${#SECTIONS[@]} -eq 0 ]] && SECTIONS=(parity popup a11y pointer paste bench)
+OUT="$ROOT/live-results/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$OUT"
+BIN="$ROOT/rust/target/release/waydive"
+PY="${PYTHON:-$ROOT/.venv/bin/python}"
+SANDBOX="$HOME/waydive-bench"
+SUMMARY="$OUT/summary.txt"
+
+a11y() { busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled | awk '{print $2}'; }
+A11Y_BEFORE=$(a11y)
+restore() {
+    if [[ "$(a11y)" != "$A11Y_BEFORE" ]]; then
+        busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b "$A11Y_BEFORE"
+        echo "a11y restored to $A11Y_BEFORE"
+    fi
+}
+trap restore EXIT
+result() { echo "$1: $2${3:+ – $3}" | tee -a "$SUMMARY"; }
+mcp() { "$PY" "$ROOT/scripts/mcp_call.py" "$OUT" "$BIN" mcp -- "$@"; }
+# Put the active window on the laptop screen (eDP-1 is 0,0 2048x1280).
+to_laptop() { local w; w=$(kdotool getactivewindow) && kdotool windowmove "$w" 120 80 >/dev/null; }
+open_dolphin() {
+    dolphin --new-window "$1" >/dev/null 2>&1 &
+    for _ in $(seq 40); do kdotool getactivewindow getwindowclassname 2>/dev/null | grep -qi dolphin && break; sleep 0.2; done
+    sleep 0.8; to_laptop; sleep 0.3
+}
+close_active_dolphin() { local w; w=$(kdotool getactivewindow); kdotool getwindowclassname "$w" | grep -qi dolphin && kdotool windowclose "$w"; }
+reset_sandbox() { rm -rf "$SANDBOX"; mkdir -p "$SANDBOX/projekty/web" "$SANDBOX/dokumenty"; : > "$SANDBOX/dokumenty/poznamka.txt"; }
+
+echo "Waydive live tests -> $OUT"
+echo "Move the mouse to the laptop screen and do not touch mouse or keyboard until the end."
+read -r -p "Start? (ano/ne) " ok
+[[ "$ok" == "ano" ]] || exit 1
+(cd rust && cargo build -q --release -p waydive --examples -p waydive-desktop) || { echo "build failed"; exit 1; }
+echo "a11y before: $A11Y_BEFORE" > "$SUMMARY"
+
+for s in "${SECTIONS[@]}"; do
+case "$s" in
+parity)  # Rust and Python list the same elements for the same window
+    reset_sandbox; open_dolphin "$SANDBOX"
+    "$PY" -c 'import sys; sys.path.insert(0, "src")
+from waydive.atspi import A11yBus; from waydive.controller import Desktop
+with A11yBus(): print(Desktop(dry_run=True).observe().render(150))' > "$OUT/parity-python.txt" 2>&1
+    WAYDIVE_DRY_RUN=1 mcp '{"name":"observe","arguments":{}}' | sed 1d > "$OUT/parity-rust.txt"
+    if diff -u "$OUT/parity-python.txt" "$OUT/parity-rust.txt" > "$OUT/parity.diff"; then result parity OK "$(wc -l < "$OUT/parity-rust.txt") lines identical"
+    else result parity DIFF "see parity.diff"; fi
+    close_active_dolphin ;;
+popup)  # context menu appears first in observe; screenshot to compare positions by eye
+    reset_sandbox; open_dolphin "$SANDBOX"
+    mcp '{"name":"press_key","arguments":{"combo":"menu"}}' '{"name":"observe","arguments":{}}' '{"name":"screenshot","arguments":{}}' > "$OUT/popup.txt" 2>&1
+    if grep -q "^popup open:" "$OUT/popup.txt"; then result popup OK "header present; check popup coordinates in popup.txt vs shot-3.png"
+    else result popup MISSING "no popup header; record the menu's AT-SPI role (accerciser) in docs/live-tests.md"; fi
+    kdotool key Escape 2>/dev/null || true
+    close_active_dolphin ;;
+a11y)  # the switch is restored on stdin close and on SIGTERM
+    reset_sandbox; open_dolphin "$SANDBOX"
+    WAYDIVE_DRY_RUN=1 mcp '{"name":"observe","arguments":{"max_elements":3}}' >/dev/null
+    r1=$(a11y)
+    (sleep 1; printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"observe","arguments":{}}}'; sleep 3) | WAYDIVE_DRY_RUN=1 "$BIN" mcp >/dev/null 2>&1 &
+    sleep 2.5; pkill -TERM -f "$BIN mcp"; sleep 1
+    r2=$(a11y)
+    [[ "$r1" == "$A11Y_BEFORE" && "$r2" == "$A11Y_BEFORE" ]] && result a11y OK "restored after stdin close and SIGTERM" || result a11y FAIL "after close=$r1 after SIGTERM=$r2 (before $A11Y_BEFORE)"
+    close_active_dolphin ;;
+pointer)  # closed-loop pointer accuracy on eDP-1 (prints error per target)
+    (cd rust && ./target/release/examples/pointer 200,200 1800,1100 1024,640 30,30 2000,1250) > "$OUT/pointer.txt" 2>&1 && result pointer DONE "see pointer.txt (expect ±1 px)" || result pointer FAIL "see pointer.txt" ;;
+paste)  # dolphin-new-folder pastes the name; the clipboard must come back unchanged
+    printf 'waydive-clipboard-marker' | wl-copy
+    "$BIN" bench tasks --decider scripted --tasks dolphin-new-folder --live > "$OUT/paste.txt" 2>&1
+    clip=$(wl-paste --no-newline 2>/dev/null)
+    grep -q "| ✓ |" "$OUT/paste.txt" && [[ "$clip" == "waydive-clipboard-marker" ]] && result paste OK || result paste FAIL "clipboard='$clip', see paste.txt" ;;
+bench)  # all scripted tasks: the control layer without a model
+    "$BIN" bench tasks --decider scripted --live > "$OUT/bench.txt" 2>&1
+    result bench "$(grep -c '| ✓ |' "$OUT/bench.txt")/5 OK" "see bench.txt; compare with docs/benchmark.md" ;;
+confirm)  # zenity: Deny and timeout must both refuse (needs a human click)
+    konsole >/dev/null 2>&1 & sleep 2; to_laptop
+    echo "A confirmation dialog will open: click DENY." 
+    mcp '{"name":"type_text","arguments":{"text":"echo waydive-confirm-test"}}' > "$OUT/confirm.txt" 2>&1
+    grep -q "NOT DONE" "$OUT/confirm.txt" && result confirm OK "denied, nothing typed (check the Konsole line is empty)" || result confirm FAIL "see confirm.txt"
+    echo "Close the Konsole window yourself." ;;
+model)  # local model, only when Ollama is up
+    if "$BIN" bench check --base-url http://127.0.0.1:11434/v1 | grep -q "^ok   endpoint"; then
+        "$BIN" bench synthetic > "$OUT/model-synthetic.txt" 2>&1
+        "$BIN" bench tasks --decider local --tasks switch-window,dolphin-open-folder --live > "$OUT/model-tasks.txt" 2>&1
+        result model DONE "see model-*.txt"
+    else result model SKIP "Ollama not running"; fi ;;
+*) echo "unknown section $s" ;;
+esac
+done
+echo "a11y after: $(a11y)" >> "$SUMMARY"
+echo; cat "$SUMMARY"
