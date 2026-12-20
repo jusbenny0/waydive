@@ -118,6 +118,9 @@ pub struct Snapshot {
     pub frame: Option<WindowFrame>,
     pub truncated: bool,
     pub window_id: String,
+    /// The first `popup_nodes` nodes belong to an open popup (menu, combo
+    /// list) of the same application, listed first because it is on top.
+    pub popup_nodes: usize,
 }
 
 impl Snapshot {
@@ -135,6 +138,9 @@ impl Snapshot {
 
     pub fn render(&self, limit: Option<usize>) -> String {
         let mut lines = vec![format!("window: {} app: {}", py_repr(&self.window_title), self.app)];
+        if self.popup_nodes > 0 {
+            lines.push(format!("popup open: [1]..[{}] are in it (Escape closes it)", self.popup_nodes));
+        }
         let shown = limit.map_or(self.nodes.len(), |l| l.min(self.nodes.len()));
         for n in &self.nodes[..shown] {
             lines.push(format!("{}{}", "  ".repeat(n.depth.min(6) as usize), n.render()));
@@ -155,6 +161,30 @@ impl Default for Limits {
     fn default() -> Self {
         Self { max_nodes: 400, max_depth: 40 }
     }
+}
+
+/// Toplevels that are popups rather than windows: Qt menus and combo lists
+/// are separate toplevels of the application in AT-SPI, outside the active
+/// frame, so a frame-only walk never sees them.
+pub const POPUP_ROLES: &[&str] = &["popup menu", "menu", "window", "tool tip", "list"];
+
+pub fn is_popup_toplevel(role: &str, states: &BTreeSet<String>) -> bool {
+    POPUP_ROLES.contains(&role) && states.contains("showing") && !states.contains("active")
+}
+
+/// Like [`flatten`], with open popups first. Popup coordinates are taken to
+/// be in the parent window's space, which is how Qt positions xdg popups on
+/// Wayland (to be confirmed live, see docs/live-tests.md).
+/// Returns (nodes, number of popup nodes, truncated).
+pub fn flatten_with_popups(top: &RawNode, popups: &[RawNode], frame: &WindowFrame, limits: &Limits) -> (Vec<Node>, usize, bool) {
+    let mut nodes = Vec::new();
+    let mut truncated = false;
+    for p in popups {
+        walk(p, 0, frame, limits, &mut nodes, &mut truncated);
+    }
+    let n_popup = nodes.len();
+    walk(top, 0, frame, limits, &mut nodes, &mut truncated);
+    (nodes, n_popup, truncated)
 }
 
 /// Filter and number the tree of one toplevel. Returns (nodes, truncated).
@@ -280,5 +310,26 @@ mod tests {
     fn repr_quotes() {
         assert_eq!(py_repr("it's"), "\"it's\"");
         assert_eq!(py_repr("a\nb"), "'a\\nb'");
+    }
+
+    #[test]
+    fn popups_come_first_and_are_announced() {
+        let st = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        let leaf = |role: &str, name: &str, y: f64| RawNode { role: role.into(), name: name.into(), local: Some(Rect::new(10.0, y, 80.0, 20.0)), states: st(&["showing"]), ..Default::default() };
+        let top = RawNode { role: "frame".into(), states: st(&["showing", "active"]), children: vec![leaf("push button", "Open", 5.0)], ..Default::default() };
+        let menu = RawNode { role: "popup menu".into(), states: st(&["showing"]), children: vec![leaf("menu item", "Copy", 40.0), leaf("menu item", "Paste", 60.0)], ..Default::default() };
+        let wf = WindowFrame { frame: Rect::new(100.0, 200.0, 400.0, 300.0), client_width: Some(400.0), client_height: Some(300.0) };
+        let (nodes, n, _) = flatten_with_popups(&top, &[menu.clone()], &wf, &Limits::default());
+        assert_eq!(n, 2);
+        assert_eq!(nodes.iter().map(|n| (n.id, n.name.as_str())).collect::<Vec<_>>(), [(1, "Copy"), (2, "Paste"), (3, "Open")]);
+        assert_eq!(nodes[0].bbox, wf.local_to_global(Rect::new(10.0, 40.0, 80.0, 20.0)), "parent-space mapping");
+        let snap = Snapshot { window_title: "Doc".into(), app: "kate".into(), nodes, popup_nodes: n, ..Default::default() };
+        assert!(snap.render(None).starts_with("window: 'Doc' app: kate\npopup open: [1]..[2] are in it (Escape closes it)\n"));
+        assert!(is_popup_toplevel("popup menu", &st(&["showing"])));
+        assert!(!is_popup_toplevel("popup menu", &st(&[])), "hidden menu");
+        assert!(!is_popup_toplevel("frame", &st(&["showing"])), "another main window");
+        assert!(!is_popup_toplevel("window", &st(&["showing", "active"])), "the active window itself");
+        let (same, n0, _) = flatten_with_popups(&top, &[], &wf, &Limits::default());
+        assert_eq!((same, n0), (flatten(&top, &wf, &Limits::default()).0, 0));
     }
 }

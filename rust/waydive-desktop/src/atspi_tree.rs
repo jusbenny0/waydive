@@ -16,7 +16,7 @@ use atspi::zbus;
 use atspi::{AccessibilityConnection, CoordType, Interface, ObjectRefOwned, State, StateSet};
 use std::collections::BTreeSet;
 use waydive_core::geometry::{Rect, WindowFrame};
-use waydive_core::tree::{flatten, Limits, RawNode, Snapshot};
+use waydive_core::tree::{flatten_with_popups, is_popup_toplevel, Limits, RawNode, Snapshot};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -208,6 +208,28 @@ impl Reader {
     }
 
     /// Snapshot of the window owned by `pid`, whose KWin frame is `frame`.
+    /// Open popups (menus, combo lists) of the app: showing toplevels other
+    /// than the active frame, see [`is_popup_toplevel`].
+    pub async fn popups(&self, app: &ObjectRefOwned, top: &ObjectRefOwned, limits: &Limits, budget: &mut usize) -> Vec<RawNode> {
+        let mut out = vec![];
+        let Ok(app_p) = self.proxy(app).await else { return out };
+        let Ok(children) = app_p.get_children().await else { return out };
+        for c in children {
+            if c == *top {
+                continue;
+            }
+            let Ok(p) = self.proxy(&c).await else { continue };
+            let (Ok(role), Ok(ss)) = (p.get_role().await, p.get_state().await) else { continue };
+            if !is_popup_toplevel(role.name(), &state_names(ss)) {
+                continue;
+            }
+            if let Some(raw) = Box::pin(self.read(&c, 0, limits, budget)).await {
+                out.push(raw);
+            }
+        }
+        out
+    }
+
     pub async fn snapshot(&self, pid: u32, title: &str, wm_class: &str, frame: Rect, limits: &Limits) -> Result<Snapshot> {
         let mut snap = Snapshot { window_title: title.into(), app: wm_class.into(), ..Default::default() };
         let Some(app) = self.find_app(pid).await? else { return Ok(snap) };
@@ -219,9 +241,11 @@ impl Reader {
         let wf = WindowFrame { frame, client_width: client.map(|c| c.w), client_height: client.map(|c| c.h) };
         // Read more than max_nodes: hidden and non-interactive nodes are filtered later.
         let mut budget = limits.max_nodes * 8;
+        let popups = self.popups(&app, &top, limits, &mut budget).await;
         if let Some(raw) = self.read(&top, 0, limits, &mut budget).await {
-            let (nodes, truncated) = flatten(&raw, &wf, limits);
+            let (nodes, n_popup, truncated) = flatten_with_popups(&raw, &popups, &wf, limits);
             snap.nodes = nodes;
+            snap.popup_nodes = n_popup;
             snap.truncated = truncated || budget == 0;
         }
         snap.frame = Some(wf);
