@@ -130,7 +130,9 @@ impl Reader {
             if ss.contains(State::Active) {
                 return Ok(Some(top));
             }
-            if fallback.is_none() && ss.contains(State::Showing) {
+            // a showing popup menu is not the window, even when nothing is active
+            let popup = p.get_role().await.is_ok_and(|r| waydive_core::tree::POPUP_ROLES.contains(&r.name()));
+            if fallback.is_none() && ss.contains(State::Showing) && !popup {
                 fallback = Some(top);
             }
         }

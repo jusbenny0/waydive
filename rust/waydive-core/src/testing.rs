@@ -29,6 +29,8 @@ pub struct Fake {
     pub win: Arc<M<WindowInfo>>,
     pub nodes: Vec<Node>,
     pub atspi_ok: bool,
+    /// The first `popup` nodes belong to an open popup.
+    pub popup: usize,
     /// Window that becomes active right after the next screenshot.
     pub switch_after_shot: Arc<M<Option<WindowInfo>>>,
 }
@@ -51,7 +53,7 @@ impl Platform for Fake {
         Ok(self.win.lock().unwrap().clone())
     }
     fn snapshot(&mut self, win: &WindowInfo, _: usize) -> PResult<Snapshot> {
-        Ok(Snapshot { window_title: win.title.clone(), app: "dolphin".into(), nodes: self.nodes.clone(), ..Default::default() })
+        Ok(Snapshot { window_title: win.title.clone(), app: "dolphin".into(), nodes: self.nodes.clone(), popup_nodes: self.popup, ..Default::default() })
     }
     fn do_default_action(&mut self, n: &Node) -> Option<String> {
         self.log(format!("action {}", n.id));

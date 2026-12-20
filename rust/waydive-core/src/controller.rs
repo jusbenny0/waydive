@@ -234,12 +234,18 @@ impl<P: Platform> Controller<P> {
         snap.by_id(id).cloned().ok_or_else(|| Error::Invalid(format!("no element [{id}] in the last observation")))
     }
 
+    /// Popup positions are not confirmed on Wayland yet (see
+    /// docs/live-tests.md), so popup elements are acted on through AT-SPI only.
+    fn in_popup(st: &State<P>, id: u32) -> bool {
+        st.last.as_ref().is_some_and(|s| id as usize <= s.popup_nodes)
+    }
+
     /// Smallest element of the last observation containing (x, y).
     fn node_at(st: &State<P>, x: i64, y: i64) -> Option<Node> {
-        Self::current(st)?
-            .nodes
+        let snap = Self::current(st)?;
+        snap.nodes
             .iter()
-            .filter(|n| n.bbox.contains(x as f64, y as f64))
+            .filter(|n| n.id as usize > snap.popup_nodes && n.bbox.contains(x as f64, y as f64))
             .min_by(|a, b| (a.bbox.w * a.bbox.h).total_cmp(&(b.bbox.w * b.bbox.h)))
             .cloned()
     }
@@ -311,6 +317,9 @@ impl<P: Platform> Controller<P> {
                 if let Some(used) = st.platform.do_default_action(&node) {
                     return Ok(self.done("click", t0, format!("{desc} via AT-SPI action {used}"), json!({"method": "atspi"})));
                 }
+            }
+            if Self::in_popup(&st, id) {
+                return Err(Error::Invalid(format!("[{id}] is in a popup and has no AT-SPI action; use keys (arrows, Enter) or a screenshot")));
             }
             st.platform.click(x, y, button, count)?;
             return Ok(self.done("click", t0, desc, json!({"method": "pointer"})));
@@ -390,6 +399,9 @@ impl<P: Platform> Controller<P> {
         let t0 = Instant::now();
         let mut st = self.exclusive()?;
         Self::refresh_window(&mut st);
+        if let Some(id) = element.filter(|id| Self::in_popup(&st, *id)) {
+            return Err(Error::Invalid(format!("[{id}] is in a popup; scroll it with keys (arrows, Page Down)")));
+        }
         let node = element.map(|id| Self::node(&st, id)).transpose()?;
         let (x, y) = match (&node, point) {
             (Some(n), _) => n.bbox.center(),
@@ -680,5 +692,23 @@ mod tests {
         gate.1.notify_all();
         assert!(matches!(h.join().unwrap(), Err(Error::Denied(_))));
         assert!(fake.calls().is_empty());
+    }
+
+    #[test]
+    fn popup_elements_never_get_pointer_clicks() {
+        let mut fake = Fake::new("org.kde.dolphin", vec![
+            node(1, "menu item", "Copy", (10.0, 40.0, 80.0, 20.0), &[]),
+            node(2, "push button", "Open", (10.0, 40.0, 80.0, 20.0), &[]),
+        ]);
+        fake.popup = 1;
+        fake.atspi_ok = false;
+        let d = Controller::new(fake.clone(), Box::new(Answer(true, Arc::new(Mutex::new(0)))), Box::new(MemoryAudit::default()), false);
+        d.observe(400).unwrap();
+        assert!(matches!(d.click(Some(1), None, "left", 1), Err(Error::Invalid(m)) if m.contains("popup")));
+        assert!(matches!(d.scroll(3, Some(1), None), Err(Error::Invalid(_))));
+        // a point click lands on the window element under it, not the popup one
+        let o = d.click(None, Some((50, 50)), "left", 1).unwrap();
+        assert!(o.detail.contains("'Open'"), "{}", o.detail);
+        assert_eq!(fake.calls(), ["action 1", "click 50,50 left 1"]);
     }
 }

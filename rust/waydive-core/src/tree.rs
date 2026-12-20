@@ -166,7 +166,9 @@ impl Default for Limits {
 /// Toplevels that are popups rather than windows: Qt menus and combo lists
 /// are separate toplevels of the application in AT-SPI, outside the active
 /// frame, so a frame-only walk never sees them.
-pub const POPUP_ROLES: &[&str] = &["popup menu", "menu", "window", "tool tip", "list"];
+/// Narrow on purpose: "window" or "list" could catch a second window of the
+/// app, "tool tip" is not interactive. Combo lists: add once seen live.
+pub const POPUP_ROLES: &[&str] = &["popup menu", "menu"];
 
 pub fn is_popup_toplevel(role: &str, states: &BTreeSet<String>) -> bool {
     POPUP_ROLES.contains(&role) && states.contains("showing") && !states.contains("active")
@@ -328,7 +330,8 @@ mod tests {
         assert!(is_popup_toplevel("popup menu", &st(&["showing"])));
         assert!(!is_popup_toplevel("popup menu", &st(&[])), "hidden menu");
         assert!(!is_popup_toplevel("frame", &st(&["showing"])), "another main window");
-        assert!(!is_popup_toplevel("window", &st(&["showing", "active"])), "the active window itself");
+        assert!(!is_popup_toplevel("popup menu", &st(&["showing", "active"])), "active toplevel is the window");
+        assert!(!is_popup_toplevel("tool tip", &st(&["showing"])));
         let (same, n0, _) = flatten_with_popups(&top, &[], &wf, &Limits::default());
         assert_eq!((same, n0), (flatten(&top, &wf, &Limits::default()).0, 0));
     }
