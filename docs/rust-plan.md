@@ -4,7 +4,8 @@ Status 20. 12. 2026: part 1 (core) done. Part 2 (perception): AT-SPI reader
 checked live on Dolphin, output identical to Python (36 elements), 48-64 ms
 vs 55-82 ms in Python (release build, sequential D-Bus calls; not yet
 parallel). KWin geometry still via `kdotool` in the example. Part 3 started:
-closed-loop pointer and uinput device (tested, not yet run live).
+closed-loop pointer over a uinput device checked live: ±1 px in 19-28 ms
+(Python: 70-100 ms); targets off screen fail fast at the edge.
 The Python version stays the reference until the Rust one does everything it does.
 
 ## Why Rust (what actually improves)

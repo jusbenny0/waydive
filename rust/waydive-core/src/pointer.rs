@@ -33,6 +33,7 @@ impl Default for LoopConfig {
 pub fn move_to(io: &mut impl PointerIo, tx: i64, ty: i64, cfg: &LoopConfig) -> Result<(i64, i64), String> {
     let mut gain = cfg.initial_gain;
     let (mut x, mut y) = io.position()?;
+    let mut stalled = 0;
     for _ in 0..cfg.max_iter {
         let (dx, dy) = (tx - x, ty - y);
         if dx.abs() <= cfg.tolerance && dy.abs() <= cfg.tolerance {
@@ -54,7 +55,12 @@ pub fn move_to(io: &mut impl PointerIo, tx: i64, ty: i64, cfg: &LoopConfig) -> R
         if commanded > 3 && actual > 0 {
             gain = (actual as f64 / commanded as f64).clamp(0.5, 4.0);
         }
+        // Pinned at a screen edge (target off screen): give up early.
+        stalled = if (nx, ny) == (x, y) { stalled + 1 } else { 0 };
         (x, y) = (nx, ny);
+        if stalled >= 2 {
+            break;
+        }
     }
     Err(format!("pointer did not reach ({tx},{ty}); stuck at ({x},{y})"))
 }
@@ -104,6 +110,19 @@ mod tests {
                 Ok(())
             }
         }
+        struct Count(u32);
+        impl PointerIo for Count {
+            fn position(&mut self) -> Result<(i64, i64), String> {
+                Ok((0, 0))
+            }
+            fn move_relative(&mut self, _: i64, _: i64) -> Result<(), String> {
+                self.0 += 1;
+                Ok(())
+            }
+        }
         assert!(move_to(&mut Stuck, 50, 50, &LoopConfig::default()).is_err());
+        let mut c = Count(0);
+        assert!(move_to(&mut c, 50, 50, &LoopConfig::default()).is_err());
+        assert_eq!(c.0, 2, "gives up after two moves without progress");
     }
 }
