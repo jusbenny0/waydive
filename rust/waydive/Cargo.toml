@@ -13,3 +13,6 @@ path = "src/main.rs"
 waydive-core = { path = "../waydive-core" }
 waydive-desktop = { path = "../waydive-desktop" }
 serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+ab_glyph = "0.2"
+regex = "1"

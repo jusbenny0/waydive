@@ -44,7 +44,7 @@ pub struct RawNode {
     pub handle: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Node {
     pub id: u32,
     pub role: String,
