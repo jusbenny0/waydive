@@ -10,3 +10,5 @@ waydive-core = { path = "../waydive-core" }
 atspi = { version = "0.30", default-features = false, features = ["proxies", "connection", "tokio"] }
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 evdev = "0.13"
+regex = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }

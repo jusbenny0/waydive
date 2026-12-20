@@ -10,6 +10,7 @@
 use atspi::proxy::accessible::{AccessibleProxy, ObjectRefExt};
 use atspi::proxy::action::ActionProxy;
 use atspi::proxy::component::ComponentProxy;
+use atspi::proxy::editable_text::EditableTextProxy;
 use atspi::proxy::text::TextProxy;
 use atspi::zbus;
 use atspi::{AccessibilityConnection, CoordType, Interface, ObjectRefOwned, State, StateSet};
@@ -206,6 +207,63 @@ impl Reader {
     }
 }
 
+/// Actions tried in this order when "clicking" through AT-SPI.
+pub const PREFERRED_ACTIONS: &[&str] = &["Press", "press", "click", "Click", "activate", "Activate", "Toggle", "toggle"];
+
+/// Index and name of the best action, as in `atspi.do_default_action`.
+pub fn pick_action(names: &[String]) -> Option<(i32, &str)> {
+    PREFERRED_ACTIONS
+        .iter()
+        .find_map(|want| names.iter().position(|n| n == want).map(|i| (i as i32, *want)))
+}
+
+/// Split a node handle ("<unique bus name><object path>") into its parts.
+pub fn split_handle(handle: &str) -> Option<(&str, &str)> {
+    let i = handle.find('/')?;
+    let (name, path) = handle.split_at(i);
+    (name.starts_with(':') && name.len() > 1).then_some((name, path))
+}
+
+impl Reader {
+    /// Run the best action of the element behind `handle`; returns its name.
+    pub async fn do_default_action(&self, handle: &str) -> Option<String> {
+        let (name, path) = split_handle(handle)?;
+        let act = ActionProxy::builder(self.bus()).destination(name.to_string()).ok()?.path(path.to_string()).ok()?.build().await.ok()?;
+        let names: Vec<String> = act.get_actions().await.ok()?.into_iter().map(|a| a.name).collect();
+        let (i, want) = pick_action(&names)?;
+        act.do_action(i).await.ok()?.then(|| want.to_string())
+    }
+
+    pub async fn grab_focus(&self, handle: &str) -> bool {
+        let Some((name, path)) = split_handle(handle) else { return false };
+        let Ok(b) = ComponentProxy::builder(self.bus()).destination(name.to_string()) else { return false };
+        let Ok(b) = b.path(path.to_string()) else { return false };
+        let Ok(c) = b.build().await else { return false };
+        c.grab_focus().await.unwrap_or(false)
+    }
+
+    /// Insert `text` at the caret (or at the end). False if unsupported.
+    pub async fn insert_text(&self, handle: &str, text: &str) -> bool {
+        let Some((name, path)) = split_handle(handle) else { return false };
+        let mut pos = -1;
+        if let Ok(b) = TextProxy::builder(self.bus()).destination(name.to_string()) {
+            if let Ok(b) = b.path(path.to_string()) {
+                if let Ok(t) = b.build().await {
+                    pos = t.caret_offset().await.unwrap_or(-1);
+                    if pos < 0 {
+                        pos = t.character_count().await.unwrap_or(0);
+                    }
+                }
+            }
+        }
+        let Ok(b) = EditableTextProxy::builder(self.bus()).destination(name.to_string()) else { return false };
+        let Ok(b) = b.path(path.to_string()) else { return false };
+        let Ok(e) = b.build().await else { return false };
+        // length in bytes, like libatspi
+        e.insert_text(pos.max(0), text, text.len() as i32).await.unwrap_or(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +275,16 @@ mod tests {
         assert!(names.contains("showing") && names.contains("focused") && !names.contains("disabled"));
         let ss: StateSet = [State::Showing].into_iter().collect();
         assert!(state_names(ss).contains("disabled"));
+    }
+
+    #[test]
+    fn action_choice_and_handles() {
+        let names: Vec<String> = ["SetFocus", "Toggle", "Press"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(pick_action(&names), Some((2, "Press")));
+        assert_eq!(pick_action(&names[..2]), Some((1, "Toggle")));
+        assert_eq!(pick_action(&names[..1]), None);
+        assert_eq!(split_handle(":1.42/org/a11y/atspi/accessible/7"), Some((":1.42", "/org/a11y/atspi/accessible/7")));
+        assert_eq!(split_handle("/no/name"), None);
+        assert_eq!(split_handle("h1"), None);
     }
 }
