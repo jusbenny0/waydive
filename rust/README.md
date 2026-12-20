@@ -1,0 +1,46 @@
+# Waydive in Rust (work in progress)
+
+One binary, `waydive`, replacing the Python package. Same tools, same safety
+rules. Status and plan: [../docs/rust-plan.md](../docs/rust-plan.md). Until
+the live tests in [../docs/live-tests.md](../docs/live-tests.md) pass, the
+Python version is the one to use.
+
+## Build
+
+```bash
+cd rust
+cargo test                 # no desktop needed
+cargo build --release      # -> target/release/waydive
+```
+
+Runtime tools, as for Python except ydotool: `kdotool`, `spectacle`,
+`wl-clipboard`, `zenity`, `kstart`, `kioclient`, and write access to
+`/dev/uinput` (group `input`). `waydive bench check` lists what is missing.
+
+## Use
+
+| Command | What it does |
+|---|---|
+| `waydive mcp` | MCP server for Claude Code over stdio. `WAYDIVE_DRY_RUN=1`: sees the desktop, changes nothing |
+| `waydive run "task"` | one task with a local model (Ollama by default; only `http://` on this machine is accepted). `--mode tree\|vision`, `--profile qwen-vl\|ui-tars`, `--dry-run` |
+| `waydive bench check\|synthetic\|tasks\|grounding` | benchmark; nothing touches the desktop without `--live` |
+
+Register with Claude Code (after the live tests):
+
+```bash
+claude mcp add waydive -- /path/to/rust/target/release/waydive mcp
+```
+
+## What differs from Python
+- Open popup menus (context menus) are listed first in `observe`.
+- A click is refused when someone else moves the mouse during the pointer
+  move (Python then clicked wherever the pointer ended up).
+- A screenshot is refused when the active window changes during it.
+- No `ydotoold`: input goes through an own uinput device.
+
+## Crates
+- `waydive-core`: platform-independent logic (geometry, safety rules, keys,
+  tree filter, pointer loop, controller, audit); all unit tested.
+- `waydive-desktop`: Linux/KDE side (AT-SPI over D-Bus, KWin via kdotool,
+  uinput, Spectacle, zenity).
+- `waydive`: the binary (MCP server, local model loop, benchmark).
