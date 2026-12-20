@@ -149,7 +149,11 @@ impl Reader {
         if !states.contains("showing") {
             return Some(RawNode { states, ..Default::default() });
         }
-        let role = p.get_role_name().await.unwrap_or_default();
+        // Role names from the enum, like libatspi does locally ("button", not Qt's "push button").
+        let role = match p.get_role().await {
+            Ok(r) => r.name().to_string(),
+            Err(_) => p.get_role_name().await.unwrap_or_default(),
+        };
         let name = p.name().await.unwrap_or_default();
         let ifaces = p.get_interfaces().await.unwrap_or_default();
         let editable_iface = ifaces.contains(Interface::EditableText);
@@ -168,7 +172,11 @@ impl Reader {
             editable_iface,
             children: vec![],
         };
-        for c in p.get_children().await.unwrap_or_default() {
+        // ChildCount + GetChildAtIndex like libatspi: Qt's GetChildren can
+        // leave out children (seen on Dolphin's disabled Back/Forward).
+        let count = p.child_count().await.unwrap_or(0);
+        for i in 0..count {
+            let Ok(c) = p.get_child_at_index(i).await else { continue };
             if let Some(child) = Box::pin(self.read(&c, depth + 1, limits, budget)).await {
                 node.children.push(child);
             }

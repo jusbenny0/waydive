@@ -1,9 +1,10 @@
 # Rust rewrite: plan
 
-Status 20. 12. 2026: part 1 (core) done; part 2 (perception) in progress:
-tree model, filter and render ported and tested (`waydive-core::tree`, same
-output as Python), AT-SPI reader over D-Bus compiles (`waydive-desktop`) but
-has not run against a live desktop yet. KWin geometry over D-Bus is next.
+Status 20. 12. 2026: part 1 (core) done. Part 2 (perception): AT-SPI reader
+checked live on Dolphin, output identical to Python (36 elements), 48-64 ms
+vs 55-82 ms in Python (release build, sequential D-Bus calls; not yet
+parallel). KWin geometry still via `kdotool` in the example. Part 3 started:
+closed-loop pointer and uinput device (tested, not yet run live).
 The Python version stays the reference until the Rust one does everything it does.
 
 ## Why Rust (what actually improves)
