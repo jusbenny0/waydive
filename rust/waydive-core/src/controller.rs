@@ -1,0 +1,708 @@
+//! High-level desktop control: observe, act, with safety checks and audit.
+//!
+//! Port of `controller.py`. Platform independent: everything that touches the
+//! desktop goes through [`Platform`], so the whole policy (one action at a
+//! time, stale-id check, confirmation, audit, dry run, AT-SPI first) is unit
+//! tested with a fake platform. Linux implements it in `waydive-desktop`.
+
+use crate::audit::Audit;
+use crate::geometry::Rect;
+use crate::safety::{assess, ActionContext, Verdict};
+use crate::tree::{Node, Snapshot};
+use serde_json::{json, Value};
+use std::sync::{Mutex, TryLockError};
+use std::time::Instant;
+
+/// Roles where the AT-SPI action means "activate" (safe instead of a click).
+/// For list items "Toggle" only selects, so they get a pointer click.
+pub const ACTION_ROLES: &[&str] = &[
+    "push button", "button", "toggle button", "check box", "radio button",
+    "menu item", "check menu item", "radio menu item", "page tab", "link",
+];
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WindowInfo {
+    pub id: String,
+    pub title: String,
+    pub wm_class: String,
+    pub pid: u32,
+    pub frame: Rect,
+}
+
+pub type PResult<T> = Result<T, String>;
+
+/// Everything the controller needs from a desktop.
+pub trait Platform: Send {
+    fn active_window(&mut self) -> PResult<WindowInfo>;
+    fn snapshot(&mut self, win: &WindowInfo, max_nodes: usize) -> PResult<Snapshot>;
+    /// Run the element's default action; returns the action name used.
+    fn do_default_action(&mut self, node: &Node) -> Option<String>;
+    fn grab_focus(&mut self, node: &Node) -> bool;
+    fn insert_text(&mut self, node: &Node, text: &str) -> bool;
+    fn click(&mut self, x: i64, y: i64, button: &str, count: u32) -> PResult<()>;
+    fn scroll(&mut self, x: i64, y: i64, amount: i32) -> PResult<()>;
+    fn key(&mut self, combo: &str) -> PResult<()>;
+    fn type_ascii(&mut self, text: &str) -> PResult<()>;
+    fn paste(&mut self, text: &str, terminal: bool) -> PResult<()>;
+    fn launch(&mut self, desktop_id: &str) -> PResult<()>;
+    fn open(&mut self, path: &str) -> PResult<()>;
+    fn find_windows(&mut self, pattern: &str, by_class: bool) -> PResult<Vec<String>>;
+    fn activate(&mut self, wid: &str) -> PResult<()>;
+}
+
+/// Asks the human. Must default to "no" (timeout, error, closed dialog).
+pub trait Confirmer: Send + Sync {
+    fn confirm(&self, ctx: &ActionContext, verdict: &Verdict) -> bool;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Error {
+    /// Refused: concurrent action, user said no, executable file …
+    Denied(String),
+    /// Bad request from the model: unknown id, stale observation …
+    Invalid(String),
+    Platform(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Denied(s) => write!(f, "denied: {s}"),
+            Error::Invalid(s) => write!(f, "{s}"),
+            Error::Platform(s) => write!(f, "desktop error: {s}"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+impl From<String> for Error {
+    fn from(s: String) -> Self {
+        Error::Platform(s)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    pub ok: bool,
+    pub detail: String,
+    pub seconds: f64,
+}
+
+struct State<P> {
+    platform: P,
+    last: Option<Snapshot>,
+    last_window: Option<WindowInfo>,
+}
+
+pub struct Controller<P: Platform> {
+    state: Mutex<State<P>>,
+    confirmer: Box<dyn Confirmer>,
+    audit: Box<dyn Audit>,
+    pub dry_run: bool,
+}
+
+/// `{x!r}`-style quoting used in descriptions, as in Python.
+fn q(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "\\'"))
+}
+
+impl<P: Platform> Controller<P> {
+    pub fn new(platform: P, confirmer: Box<dyn Confirmer>, audit: Box<dyn Audit>, dry_run: bool) -> Self {
+        Self { state: Mutex::new(State { platform, last: None, last_window: None }), confirmer, audit, dry_run }
+    }
+
+    /// One action at a time: while an action or its confirmation dialog is
+    /// running, others are refused (not queued), so a model cannot act or
+    /// click the dialog before the human answers.
+    fn exclusive(&self) -> Result<std::sync::MutexGuard<'_, State<P>>, Error> {
+        match self.state.try_lock() {
+            Ok(g) => Ok(g),
+            Err(TryLockError::WouldBlock) => Err(Error::Denied("another action or a confirmation is still pending".into())),
+            Err(TryLockError::Poisoned(p)) => Ok(p.into_inner()),
+        }
+    }
+
+    fn blocking(&self) -> std::sync::MutexGuard<'_, State<P>> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    // ------------------------------------------------------------ perception
+
+    pub fn observe(&self, max_nodes: usize) -> Result<Snapshot, Error> {
+        let t = Instant::now();
+        let mut st = self.blocking();
+        let win = st.platform.active_window()?;
+        let mut snap = st.platform.snapshot(&win, max_nodes)?;
+        snap.window_id = win.id.clone();
+        self.audit.write("observe", json!({"window": win.title, "app": snap.app, "nodes": snap.nodes.len(),
+            "seconds": round3(t.elapsed().as_secs_f64())}));
+        st.last = Some(snap.clone());
+        st.last_window = Some(win);
+        Ok(snap)
+    }
+
+    /// Active window, recorded as the reference for the next checks.
+    pub fn active_window(&self) -> Result<WindowInfo, Error> {
+        let mut st = self.blocking();
+        let w = st.platform.active_window()?;
+        st.last_window = Some(w.clone());
+        Ok(w)
+    }
+
+    pub fn last_snapshot(&self) -> Option<Snapshot> {
+        self.blocking().last.clone()
+    }
+
+    // --------------------------------------------------------------- helpers
+
+    fn refresh_window(st: &mut State<P>) {
+        if let Ok(w) = st.platform.active_window() {
+            st.last_window = Some(w);
+        }
+    }
+
+    /// Element ids and positions are only valid for the window they came from.
+    fn current(st: &State<P>) -> Option<&Snapshot> {
+        match (&st.last, &st.last_window) {
+            (Some(s), Some(w)) if s.window_id == w.id => Some(s),
+            _ => None,
+        }
+    }
+
+    fn node(st: &State<P>, id: u32) -> Result<Node, Error> {
+        let Some(snap) = &st.last else {
+            return Err(Error::Invalid("observe first: element ids come from the last observation".into()));
+        };
+        if let Some(w) = &st.last_window {
+            if !snap.window_id.is_empty() && w.id != snap.window_id {
+                return Err(Error::Invalid("the active window changed since the last observation; observe again".into()));
+            }
+        }
+        snap.by_id(id).cloned().ok_or_else(|| Error::Invalid(format!("no element [{id}] in the last observation")))
+    }
+
+    /// Smallest element of the last observation containing (x, y).
+    fn node_at(st: &State<P>, x: i64, y: i64) -> Option<Node> {
+        Self::current(st)?
+            .nodes
+            .iter()
+            .filter(|n| n.bbox.contains(x as f64, y as f64))
+            .min_by(|a, b| (a.bbox.w * a.bbox.h).total_cmp(&(b.bbox.w * b.bbox.h)))
+            .cloned()
+    }
+
+    fn focused(st: &State<P>) -> Option<Node> {
+        Self::current(st)?.nodes.iter().find(|n| n.states.contains("focused")).cloned()
+    }
+
+    fn ctx(st: &State<P>, kind: &str, desc: &str, node: Option<&Node>, text: &str, key: &str) -> ActionContext {
+        let w = st.last_window.clone().unwrap_or_default();
+        ActionContext {
+            kind: kind.into(),
+            description: desc.into(),
+            window_title: w.title,
+            window_class: w.wm_class,
+            target_role: node.map(|n| n.role.clone()).unwrap_or_default(),
+            target_name: node.map(|n| n.name.clone()).unwrap_or_default(),
+            text: text.into(),
+            key: key.into(),
+        }
+    }
+
+    fn guard(&self, ctx: &ActionContext) -> Result<(), Error> {
+        let v = assess(ctx);
+        if v.needs_confirmation {
+            self.audit.write("confirm_asked", json!({"kind": ctx.kind, "description": ctx.description, "reasons": v.reasons}));
+            let ok = self.confirmer.confirm(ctx, &v);
+            self.audit.write("confirm_answer", json!({"kind": ctx.kind, "allowed": ok}));
+            if !ok {
+                return Err(Error::Denied(format!("denied by user ({})", v.reasons.join(", "))));
+            }
+        }
+        Ok(())
+    }
+
+    fn done(&self, kind: &str, t0: Instant, detail: String, mut extra: Value) -> Outcome {
+        let dt = t0.elapsed().as_secs_f64();
+        let mut rec = json!({"detail": detail, "dry_run": self.dry_run, "seconds": round3(dt)});
+        if let (Some(r), Some(e)) = (rec.as_object_mut(), extra.as_object_mut()) {
+            r.append(e);
+        }
+        self.audit.write(kind, rec);
+        Outcome { ok: true, detail, seconds: dt }
+    }
+
+    fn dry(&self, kind: &str, t0: Instant, desc: &str, extra: Value) -> Option<Outcome> {
+        self.dry_run.then(|| self.done(kind, t0, format!("dry-run: {desc}"), extra))
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    pub fn click(&self, element: Option<u32>, point: Option<(i64, i64)>, button: &str, count: u32) -> Result<Outcome, Error> {
+        if !["left", "right", "middle"].contains(&button) {
+            return Err(Error::Invalid(format!("unknown button {button:?}")));
+        }
+        let t0 = Instant::now();
+        let mut st = self.exclusive()?;
+        Self::refresh_window(&mut st);
+        let prefix = if count == 2 { "double-" } else { "" };
+        if let Some(id) = element {
+            let node = Self::node(&st, id)?;
+            let (x, y) = node.bbox.center();
+            let desc = format!("{prefix}{button} click on {} {} at ({x},{y})", node.role, q(&node.name));
+            self.guard(&Self::ctx(&st, "click", &desc, Some(&node), "", ""))?;
+            if let Some(o) = self.dry("click", t0, &desc, json!({})) {
+                return Ok(o);
+            }
+            if button == "left" && count == 1 && ACTION_ROLES.contains(&node.role.as_str()) {
+                if let Some(used) = st.platform.do_default_action(&node) {
+                    return Ok(self.done("click", t0, format!("{desc} via AT-SPI action {used}"), json!({"method": "atspi"})));
+                }
+            }
+            st.platform.click(x, y, button, count)?;
+            return Ok(self.done("click", t0, desc, json!({"method": "pointer"})));
+        }
+        let Some((x, y)) = point else {
+            return Err(Error::Invalid("click needs an element id or x and y".into()));
+        };
+        let mut desc = format!("{button} click at ({x},{y})");
+        let target = Self::node_at(&st, x, y);
+        if let Some(t) = &target {
+            desc += &format!(" (on {} {})", t.role, q(&t.name));
+        }
+        self.guard(&Self::ctx(&st, "click", &desc, target.as_ref(), "", ""))?;
+        if let Some(o) = self.dry("click", t0, &desc, json!({})) {
+            return Ok(o);
+        }
+        st.platform.click(x, y, button, count)?;
+        Ok(self.done("click", t0, desc, json!({"method": "pointer"})))
+    }
+
+    /// `method`: "auto" (AT-SPI insert when editable, else paste), "paste", "keys" (ASCII only).
+    pub fn type_text(&self, text: &str, element: Option<u32>, submit: bool, method: &str) -> Result<Outcome, Error> {
+        let t0 = Instant::now();
+        let mut st = self.exclusive()?;
+        Self::refresh_window(&mut st);
+        let node = element.map(|id| Self::node(&st, id)).transpose()?;
+        let target = node.clone().or_else(|| Self::focused(&st));
+        let place = node.as_ref().map_or("focused widget".to_string(), |n| format!("{} {}", n.role, q(&n.name)));
+        let desc = format!("type {} characters into {place}{}", text.chars().count(), if submit { " and press Enter" } else { "" });
+        self.guard(&Self::ctx(&st, "type", &desc, target.as_ref(), text, ""))?;
+        if let Some(o) = self.dry("type", t0, &desc, json!({"text": text})) {
+            return Ok(o);
+        }
+        let mut used = None;
+        if let Some(n) = &node {
+            if !st.platform.grab_focus(n) {
+                let (cx, cy) = n.bbox.center();
+                st.platform.click(cx, cy, "left", 1)?;
+            }
+            if method == "auto" && n.editable && st.platform.insert_text(n, text) {
+                used = Some("atspi");
+            }
+        }
+        if used.is_none() {
+            if method == "keys" && crate::keys::is_ascii_typable(text) {
+                st.platform.type_ascii(text)?;
+                used = Some("keys");
+            } else {
+                let terminal = st.last_window.as_ref().is_some_and(|w| w.wm_class.to_lowercase().contains("konsole"));
+                st.platform.paste(text, terminal)?;
+                used = Some("paste");
+            }
+        }
+        if submit {
+            st.platform.key("enter")?;
+        }
+        let used = used.unwrap_or("paste");
+        Ok(self.done("type", t0, format!("{desc} via {used}"), json!({"text": text, "method": used})))
+    }
+
+    pub fn key(&self, combo: &str) -> Result<Outcome, Error> {
+        crate::keys::parse_combo(combo).map_err(Error::Invalid)?;
+        let t0 = Instant::now();
+        let mut st = self.exclusive()?;
+        Self::refresh_window(&mut st);
+        let desc = format!("press {combo}");
+        let f = Self::focused(&st);
+        self.guard(&Self::ctx(&st, "key", &desc, f.as_ref(), "", combo))?;
+        if let Some(o) = self.dry("key", t0, &desc, json!({})) {
+            return Ok(o);
+        }
+        st.platform.key(combo)?;
+        Ok(self.done("key", t0, desc, json!({})))
+    }
+
+    pub fn scroll(&self, amount: i32, element: Option<u32>, point: Option<(i64, i64)>) -> Result<Outcome, Error> {
+        let t0 = Instant::now();
+        let mut st = self.exclusive()?;
+        Self::refresh_window(&mut st);
+        let node = element.map(|id| Self::node(&st, id)).transpose()?;
+        let (x, y) = match (&node, point) {
+            (Some(n), _) => n.bbox.center(),
+            (None, Some(p)) => p,
+            _ => return Err(Error::Invalid("scroll needs an element id or x and y".into())),
+        };
+        let node = node.or_else(|| Self::node_at(&st, x, y));
+        let desc = format!("scroll {amount} at ({x},{y})");
+        self.guard(&Self::ctx(&st, "scroll", &desc, node.as_ref(), "", ""))?;
+        if let Some(o) = self.dry("scroll", t0, &desc, json!({})) {
+            return Ok(o);
+        }
+        st.platform.scroll(x, y, amount)?;
+        Ok(self.done("scroll", t0, desc, json!({})))
+    }
+
+    /// Start an application by its .desktop id, e.g. `org.kde.dolphin`.
+    pub fn launch(&self, desktop_id: &str) -> Result<Outcome, Error> {
+        let id = desktop_id.strip_suffix(".desktop").unwrap_or(desktop_id);
+        if id.is_empty() || !id.chars().all(|c| c.is_alphanumeric() || ".-_".contains(c)) {
+            return Err(Error::Invalid("desktop id may only contain letters, digits, . - _".into()));
+        }
+        let t0 = Instant::now();
+        let mut st = self.exclusive()?;
+        let desc = format!("launch application {id}");
+        self.guard(&ActionContext::new("launch", &desc))?;
+        if let Some(o) = self.dry("launch", t0, &desc, json!({})) {
+            return Ok(o);
+        }
+        st.platform.launch(id)?;
+        Ok(self.done("launch", t0, desc, json!({})))
+    }
+
+    /// Open a folder or a non-executable file in its default application.
+    pub fn open_path(&self, path: &str) -> Result<Outcome, Error> {
+        let expanded = expand_home(path);
+        let p = std::fs::canonicalize(&expanded).map_err(|e| Error::Invalid(format!("{}: {e}", expanded.display())))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let md = std::fs::metadata(&p).map_err(|e| Error::Invalid(e.to_string()))?;
+            if md.is_file() && md.permissions().mode() & 0o111 != 0 {
+                return Err(Error::Denied("refusing to open an executable file".into()));
+            }
+        }
+        let t0 = Instant::now();
+        let mut st = self.exclusive()?;
+        let desc = format!("open {}", p.display());
+        self.guard(&ActionContext::new("launch", &desc))?;
+        if let Some(o) = self.dry("open", t0, &desc, json!({})) {
+            return Ok(o);
+        }
+        st.platform.open(&p.to_string_lossy())?;
+        Ok(self.done("open", t0, desc, json!({})))
+    }
+
+    pub fn focus_window(&self, pattern: &str, by_class: bool) -> Result<Outcome, Error> {
+        let t0 = Instant::now();
+        let mut st = self.exclusive()?;
+        let ids = st.platform.find_windows(pattern, by_class)?;
+        let Some(last) = ids.last() else {
+            return Ok(Outcome { ok: false, detail: format!("no window matches {}", q(pattern)), seconds: t0.elapsed().as_secs_f64() });
+        };
+        let desc = format!("focus window {}", q(pattern));
+        if let Some(o) = self.dry("focus", t0, &desc, json!({})) {
+            return Ok(o);
+        }
+        st.platform.activate(last)?;
+        Ok(self.done("focus", t0, desc, json!({})))
+    }
+}
+
+fn round3(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
+}
+
+fn expand_home(path: &str) -> std::path::PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join(rest),
+        None if path == "~" => std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default(),
+        None => path.into(),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::audit::MemoryAudit;
+    use crate::tree::Node;
+    use std::collections::BTreeSet;
+    use std::sync::{Arc, Mutex as M};
+
+    pub fn node(id: u32, role: &str, name: &str, r: (f64, f64, f64, f64), states: &[&str]) -> Node {
+        Node {
+            id,
+            role: role.into(),
+            name: name.into(),
+            bbox: Rect::new(r.0, r.1, r.2, r.3),
+            states: states.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>(),
+            actions: vec![],
+            editable: false,
+            text: String::new(),
+            depth: 1,
+            handle: format!("h{id}"),
+        }
+    }
+
+    /// Records calls; window and tree are set by the test.
+    #[derive(Clone, Default)]
+    pub struct Fake {
+        pub calls: Arc<M<Vec<String>>>,
+        pub win: Arc<M<WindowInfo>>,
+        pub nodes: Vec<Node>,
+        pub atspi_ok: bool,
+    }
+
+    impl Fake {
+        pub fn new(class: &str, nodes: Vec<Node>) -> Self {
+            let w = WindowInfo { id: "w1".into(), title: "Documents — Dolphin".into(), wm_class: class.into(), pid: 1, frame: Rect::new(0.0, 0.0, 800.0, 600.0) };
+            Self { win: Arc::new(M::new(w)), nodes, atspi_ok: true, ..Default::default() }
+        }
+        fn log(&self, s: String) {
+            self.calls.lock().unwrap().push(s);
+        }
+        pub fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Platform for Fake {
+        fn active_window(&mut self) -> PResult<WindowInfo> {
+            Ok(self.win.lock().unwrap().clone())
+        }
+        fn snapshot(&mut self, win: &WindowInfo, _: usize) -> PResult<Snapshot> {
+            Ok(Snapshot { window_title: win.title.clone(), app: "dolphin".into(), nodes: self.nodes.clone(), ..Default::default() })
+        }
+        fn do_default_action(&mut self, n: &Node) -> Option<String> {
+            self.log(format!("action {}", n.id));
+            self.atspi_ok.then(|| "Press".to_string())
+        }
+        fn grab_focus(&mut self, n: &Node) -> bool {
+            self.log(format!("focus {}", n.id));
+            true
+        }
+        fn insert_text(&mut self, n: &Node, t: &str) -> bool {
+            self.log(format!("insert {} {t}", n.id));
+            self.atspi_ok
+        }
+        fn click(&mut self, x: i64, y: i64, b: &str, c: u32) -> PResult<()> {
+            self.log(format!("click {x},{y} {b} {c}"));
+            Ok(())
+        }
+        fn scroll(&mut self, x: i64, y: i64, a: i32) -> PResult<()> {
+            self.log(format!("scroll {x},{y} {a}"));
+            Ok(())
+        }
+        fn key(&mut self, c: &str) -> PResult<()> {
+            self.log(format!("key {c}"));
+            Ok(())
+        }
+        fn type_ascii(&mut self, t: &str) -> PResult<()> {
+            self.log(format!("keys {t}"));
+            Ok(())
+        }
+        fn paste(&mut self, t: &str, term: bool) -> PResult<()> {
+            self.log(format!("paste {t} terminal={term}"));
+            Ok(())
+        }
+        fn launch(&mut self, id: &str) -> PResult<()> {
+            self.log(format!("launch {id}"));
+            Ok(())
+        }
+        fn open(&mut self, p: &str) -> PResult<()> {
+            self.log(format!("open {p}"));
+            Ok(())
+        }
+        fn find_windows(&mut self, p: &str, _: bool) -> PResult<Vec<String>> {
+            Ok(if p == "dolphin" { vec!["w1".into()] } else { vec![] })
+        }
+        fn activate(&mut self, w: &str) -> PResult<()> {
+            self.log(format!("activate {w}"));
+            Ok(())
+        }
+    }
+
+    pub struct Answer(pub bool, pub Arc<M<u32>>);
+    impl Confirmer for Answer {
+        fn confirm(&self, _: &ActionContext, _: &Verdict) -> bool {
+            *self.1.lock().unwrap() += 1;
+            self.0
+        }
+    }
+
+    fn tree() -> Vec<Node> {
+        let mut loc = node(2, "text", "Location", (100.0, 10.0, 400.0, 30.0), &["focused"]);
+        loc.editable = true;
+        let mut pw = node(3, "password text", "Heslo", (100.0, 50.0, 200.0, 30.0), &[]);
+        pw.editable = true;
+        vec![node(1, "push button", "Create Folder", (10.0, 10.0, 80.0, 30.0), &[]), loc, pw,
+             node(4, "list item", "notes.txt", (10.0, 100.0, 300.0, 20.0), &[])]
+    }
+
+    fn make(class: &str, allow: bool, dry: bool) -> (Controller<Fake>, Fake, MemoryAudit, Arc<M<u32>>) {
+        let fake = Fake::new(class, tree());
+        let audit = MemoryAudit::default();
+        let asked = Arc::new(M::new(0));
+        let c = Controller::new(fake.clone(), Box::new(Answer(allow, asked.clone())), Box::new(audit.clone()), dry);
+        (c, fake, audit, asked)
+    }
+
+    #[test]
+    fn click_prefers_atspi_action_for_buttons() {
+        let (c, f, _, _) = make("dolphin", false, false);
+        c.observe(400).unwrap();
+        let o = c.click(Some(1), None, "left", 1).unwrap();
+        assert!(o.detail.ends_with("via AT-SPI action Press"), "{}", o.detail);
+        // list items get a real click (their action only selects)
+        c.click(Some(4), None, "left", 1).unwrap();
+        assert_eq!(f.calls(), ["action 1", "click 160,110 left 1"]);
+    }
+
+    #[test]
+    fn needs_observe_and_rejects_stale_ids() {
+        let (c, f, _, _) = make("dolphin", true, false);
+        assert!(matches!(c.click(Some(1), None, "left", 1), Err(Error::Invalid(_))));
+        c.observe(400).unwrap();
+        f.win.lock().unwrap().id = "w2".into();
+        let e = c.click(Some(1), None, "left", 1).unwrap_err();
+        assert!(e.to_string().contains("observe again"));
+        assert!(matches!(c.click(Some(99), None, "left", 1), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn password_field_asks_and_denial_blocks() {
+        let (c, f, audit, asked) = make("dolphin", false, false);
+        c.observe(400).unwrap();
+        let e = c.type_text("hunter2", Some(3), false, "auto").unwrap_err();
+        assert!(matches!(e, Error::Denied(_)));
+        assert_eq!(*asked.lock().unwrap(), 1);
+        assert!(f.calls().is_empty(), "nothing typed after denial");
+        // typed text never reaches the audit log
+        assert!(!audit.dump().contains("hunter2"));
+        assert!(audit.dump().contains("confirm_answer"));
+    }
+
+    #[test]
+    fn terminal_always_asks_and_pastes_with_ctrl_shift_v() {
+        let (c, f, _, asked) = make("org.kde.konsole", true, false);
+        c.observe(400).unwrap();
+        c.type_text("ls", None, true, "auto").unwrap();
+        assert_eq!(*asked.lock().unwrap(), 1);
+        assert_eq!(f.calls(), ["paste ls terminal=true", "key enter"]);
+    }
+
+    #[test]
+    fn typing_uses_atspi_then_falls_back() {
+        let (c, f, audit, _) = make("dolphin", true, false);
+        c.observe(400).unwrap();
+        let o = c.type_text("Příliš žluťoučký", Some(2), false, "auto").unwrap();
+        assert!(o.detail.contains("16 characters") && o.detail.ends_with("via atspi"), "{}", o.detail);
+        c.type_text("abc", Some(2), false, "keys").unwrap();
+        c.type_text("čšř", Some(2), false, "keys").unwrap(); // not ASCII -> paste
+        assert_eq!(f.calls(), ["focus 2", "insert 2 Příliš žluťoučký", "focus 2", "keys abc", "focus 2", "paste čšř terminal=false"]);
+        let log = audit.dump();
+        assert!(log.contains("\"text_len\":16") && !log.contains("žluťoučký"));
+    }
+
+    #[test]
+    fn point_click_reports_element_under_point() {
+        let (c, f, _, _) = make("dolphin", true, false);
+        c.observe(400).unwrap();
+        let o = c.click(None, Some((150, 20)), "right", 1).unwrap();
+        assert_eq!(o.detail, "right click at (150,20) (on text 'Location')");
+        assert_eq!(f.calls(), ["click 150,20 right 1"]);
+        assert!(c.click(None, None, "left", 1).is_err());
+        assert!(c.click(None, Some((1, 1)), "nose", 1).is_err());
+    }
+
+    #[test]
+    fn dry_run_does_nothing() {
+        let (c, f, _, _) = make("dolphin", true, true);
+        c.observe(400).unwrap();
+        assert!(c.click(Some(1), None, "left", 1).unwrap().detail.starts_with("dry-run: "));
+        c.key("ctrl+l").unwrap();
+        c.scroll(3, Some(4), None).unwrap();
+        c.launch("org.kde.dolphin").unwrap();
+        assert!(f.calls().is_empty());
+    }
+
+    #[test]
+    fn system_keys_ask_and_bad_keys_fail() {
+        let (c, f, _, asked) = make("dolphin", true, false);
+        c.key("ctrl+alt+delete").unwrap();
+        assert_eq!(*asked.lock().unwrap(), 1);
+        c.key("ctrl+l").unwrap();
+        assert_eq!(*asked.lock().unwrap(), 1);
+        assert!(matches!(c.key("ctrl+nope"), Err(Error::Invalid(_))));
+        assert_eq!(f.calls(), ["key ctrl+alt+delete", "key ctrl+l"]);
+    }
+
+    #[test]
+    fn launch_validates_id_and_terminal_asks() {
+        let (c, f, _, asked) = make("dolphin", true, false);
+        assert!(c.launch("foo; rm -rf ~").is_err());
+        c.launch("org.kde.dolphin.desktop").unwrap();
+        assert_eq!(*asked.lock().unwrap(), 0);
+        c.launch("org.kde.konsole").unwrap();
+        assert_eq!(*asked.lock().unwrap(), 1);
+        assert_eq!(f.calls(), ["launch org.kde.dolphin", "launch org.kde.konsole"]);
+    }
+
+    #[test]
+    fn open_refuses_executables() {
+        let (c, f, _, _) = make("dolphin", true, false);
+        let dir = std::env::temp_dir().join(format!("waydive-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("run.sh");
+        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(matches!(c.open_path(exe.to_str().unwrap()), Err(Error::Denied(_))));
+        }
+        c.open_path(dir.to_str().unwrap()).unwrap();
+        assert!(c.open_path("/nonexistent/waydive").is_err());
+        assert_eq!(f.calls().len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn focus_window() {
+        let (c, f, _, _) = make("dolphin", true, false);
+        assert!(c.focus_window("dolphin", true).unwrap().ok);
+        assert!(!c.focus_window("gimp", true).unwrap().ok);
+        assert_eq!(f.calls(), ["activate w1"]);
+    }
+
+    /// Blocks inside the confirmation until released, to test exclusivity.
+    struct Gate(Arc<(M<bool>, std::sync::Condvar)>, Arc<std::sync::Barrier>);
+    impl Confirmer for Gate {
+        fn confirm(&self, _: &ActionContext, _: &Verdict) -> bool {
+            self.1.wait();
+            let (m, cv) = &*self.0;
+            let mut open = m.lock().unwrap();
+            while !*open {
+                open = cv.wait(open).unwrap();
+            }
+            false
+        }
+    }
+
+    #[test]
+    fn one_action_at_a_time_while_confirming() {
+        let fake = Fake::new("org.kde.konsole", tree());
+        let gate = Arc::new((M::new(false), std::sync::Condvar::new()));
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let c = Arc::new(Controller::new(fake.clone(), Box::new(Gate(gate.clone(), barrier.clone())), Box::new(MemoryAudit::default()), false));
+        let c2 = c.clone();
+        let h = std::thread::spawn(move || c2.key("enter"));
+        barrier.wait(); // the first action is now inside the dialog
+        let e = c.key("enter").unwrap_err();
+        assert!(e.to_string().contains("still pending"));
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        assert!(matches!(h.join().unwrap(), Err(Error::Denied(_))));
+        assert!(fake.calls().is_empty());
+    }
+}

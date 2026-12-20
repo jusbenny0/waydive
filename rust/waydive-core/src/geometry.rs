@@ -1,7 +1,7 @@
 //! Coordinate spaces (see `src/waydive/geometry.py` for the full explanation):
 //! global logical (KWin), window-local logical (AT-SPI on Wayland), image pixels.
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
