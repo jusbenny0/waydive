@@ -9,3 +9,4 @@ license.workspace = true
 waydive-core = { path = "../waydive-core" }
 atspi = { version = "0.30", default-features = false, features = ["proxies", "connection", "tokio"] }
 tokio = { version = "1", features = ["rt", "macros"] }
+evdev = "0.13"

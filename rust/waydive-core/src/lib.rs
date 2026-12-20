@@ -4,5 +4,6 @@
 pub mod action;
 pub mod geometry;
 pub mod keys;
+pub mod pointer;
 pub mod safety;
 pub mod tree;
