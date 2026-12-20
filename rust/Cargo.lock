@@ -824,6 +824,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "signal-hook"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
+
+[[package]]
 name = "signal-hook-registry"
 version = "1.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1068,6 +1078,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "waydive"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "waydive-core",
+ "waydive-desktop",
+]
+
+[[package]]
 name = "waydive-core"
 version = "0.1.0"
 dependencies = [
@@ -1083,6 +1102,7 @@ dependencies = [
  "evdev",
  "image",
  "regex",
+ "signal-hook",
  "tokio",
  "waydive-core",
 ]

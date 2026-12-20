@@ -31,6 +31,18 @@ pub struct WindowInfo {
 
 pub type PResult<T> = Result<T, String>;
 
+/// A screenshot as sent to a model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Capture {
+    pub png: Vec<u8>,
+    /// Size of `png`.
+    pub size: (u32, u32),
+    /// Physical capture size.
+    pub raw_size: (u32, u32),
+    /// Global logical rectangle shown in the image.
+    pub area: Rect,
+}
+
 /// Everything the controller needs from a desktop.
 pub trait Platform: Send {
     fn active_window(&mut self) -> PResult<WindowInfo>;
@@ -48,6 +60,8 @@ pub trait Platform: Send {
     fn open(&mut self, path: &str) -> PResult<()>;
     fn find_windows(&mut self, pattern: &str, by_class: bool) -> PResult<Vec<String>>;
     fn activate(&mut self, wid: &str) -> PResult<()>;
+    /// Capture the active window `win` (its frame is the expected area).
+    fn screenshot(&mut self, win: &WindowInfo, max_side: Option<u32>) -> PResult<Capture>;
 }
 
 /// Asks the human. Must default to "no" (timeout, error, closed dialog).
@@ -92,6 +106,7 @@ struct State<P> {
     platform: P,
     last: Option<Snapshot>,
     last_window: Option<WindowInfo>,
+    last_capture: Option<Capture>,
 }
 
 pub struct Controller<P: Platform> {
@@ -108,7 +123,7 @@ fn q(s: &str) -> String {
 
 impl<P: Platform> Controller<P> {
     pub fn new(platform: P, confirmer: Box<dyn Confirmer>, audit: Box<dyn Audit>, dry_run: bool) -> Self {
-        Self { state: Mutex::new(State { platform, last: None, last_window: None }), confirmer, audit, dry_run }
+        Self { state: Mutex::new(State { platform, last: None, last_window: None, last_capture: None }), confirmer, audit, dry_run }
     }
 
     /// One action at a time: while an action or its confirmation dialog is
@@ -147,6 +162,44 @@ impl<P: Platform> Controller<P> {
         let w = st.platform.active_window()?;
         st.last_window = Some(w.clone());
         Ok(w)
+    }
+
+    /// Screenshot of the active window. Rejected if the active window changed
+    /// during the capture (a popup or the user switching windows), so a point
+    /// in the image is never mapped onto another window.
+    pub fn screenshot(&self, max_side: Option<u32>) -> Result<Capture, Error> {
+        let t = Instant::now();
+        let mut st = self.blocking();
+        let before = st.platform.active_window()?;
+        let cap = st.platform.screenshot(&before, max_side)?;
+        let after = st.platform.active_window()?;
+        if after.id != before.id || after.frame != before.frame {
+            return Err(Error::Invalid("the active window changed during the screenshot; try again".into()));
+        }
+        self.audit.write("screenshot", json!({"window": before.title, "size": [cap.size.0, cap.size.1],
+            "seconds": round3(t.elapsed().as_secs_f64())}));
+        st.last_window = Some(before);
+        st.last_capture = Some(cap.clone());
+        Ok(cap)
+    }
+
+    /// Click a pixel of the last screenshot (for things missing from the tree).
+    pub fn click_in_screenshot(&self, x: f64, y: f64, double: bool) -> Result<Outcome, Error> {
+        let (cap, win) = {
+            let st = self.blocking();
+            (st.last_capture.clone(), st.last_window.clone())
+        };
+        let Some(cap) = cap else {
+            return Err(Error::Invalid("take a screenshot first".into()));
+        };
+        if win.is_some_and(|w| w.frame != cap.area) {
+            return Err(Error::Invalid("the window moved since the screenshot; take a new one".into()));
+        }
+        let inside = (0.0..=cap.size.0 as f64).contains(&x) && (0.0..=cap.size.1 as f64).contains(&y);
+        let (gx, gy) = crate::geometry::image_point_to_global(x, y, cap.size, cap.area)
+            .filter(|_| inside)
+            .ok_or_else(|| Error::Invalid(format!("({x},{y}) is outside the {}x{} screenshot", cap.size.0, cap.size.1)))?;
+        self.click(None, Some((gx, gy)), "left", if double { 2 } else { 1 })
     }
 
     pub fn last_snapshot(&self) -> Option<Snapshot> {
@@ -422,113 +475,11 @@ fn expand_home(path: &str) -> std::path::PathBuf {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::audit::MemoryAudit;
-    use crate::tree::Node;
-    use std::collections::BTreeSet;
+    use crate::testing::{node, Answer, Fake};
     use std::sync::{Arc, Mutex as M};
-
-    pub fn node(id: u32, role: &str, name: &str, r: (f64, f64, f64, f64), states: &[&str]) -> Node {
-        Node {
-            id,
-            role: role.into(),
-            name: name.into(),
-            bbox: Rect::new(r.0, r.1, r.2, r.3),
-            states: states.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>(),
-            actions: vec![],
-            editable: false,
-            text: String::new(),
-            depth: 1,
-            handle: format!("h{id}"),
-        }
-    }
-
-    /// Records calls; window and tree are set by the test.
-    #[derive(Clone, Default)]
-    pub struct Fake {
-        pub calls: Arc<M<Vec<String>>>,
-        pub win: Arc<M<WindowInfo>>,
-        pub nodes: Vec<Node>,
-        pub atspi_ok: bool,
-    }
-
-    impl Fake {
-        pub fn new(class: &str, nodes: Vec<Node>) -> Self {
-            let w = WindowInfo { id: "w1".into(), title: "Documents — Dolphin".into(), wm_class: class.into(), pid: 1, frame: Rect::new(0.0, 0.0, 800.0, 600.0) };
-            Self { win: Arc::new(M::new(w)), nodes, atspi_ok: true, ..Default::default() }
-        }
-        fn log(&self, s: String) {
-            self.calls.lock().unwrap().push(s);
-        }
-        pub fn calls(&self) -> Vec<String> {
-            self.calls.lock().unwrap().clone()
-        }
-    }
-
-    impl Platform for Fake {
-        fn active_window(&mut self) -> PResult<WindowInfo> {
-            Ok(self.win.lock().unwrap().clone())
-        }
-        fn snapshot(&mut self, win: &WindowInfo, _: usize) -> PResult<Snapshot> {
-            Ok(Snapshot { window_title: win.title.clone(), app: "dolphin".into(), nodes: self.nodes.clone(), ..Default::default() })
-        }
-        fn do_default_action(&mut self, n: &Node) -> Option<String> {
-            self.log(format!("action {}", n.id));
-            self.atspi_ok.then(|| "Press".to_string())
-        }
-        fn grab_focus(&mut self, n: &Node) -> bool {
-            self.log(format!("focus {}", n.id));
-            true
-        }
-        fn insert_text(&mut self, n: &Node, t: &str) -> bool {
-            self.log(format!("insert {} {t}", n.id));
-            self.atspi_ok
-        }
-        fn click(&mut self, x: i64, y: i64, b: &str, c: u32) -> PResult<()> {
-            self.log(format!("click {x},{y} {b} {c}"));
-            Ok(())
-        }
-        fn scroll(&mut self, x: i64, y: i64, a: i32) -> PResult<()> {
-            self.log(format!("scroll {x},{y} {a}"));
-            Ok(())
-        }
-        fn key(&mut self, c: &str) -> PResult<()> {
-            self.log(format!("key {c}"));
-            Ok(())
-        }
-        fn type_ascii(&mut self, t: &str) -> PResult<()> {
-            self.log(format!("keys {t}"));
-            Ok(())
-        }
-        fn paste(&mut self, t: &str, term: bool) -> PResult<()> {
-            self.log(format!("paste {t} terminal={term}"));
-            Ok(())
-        }
-        fn launch(&mut self, id: &str) -> PResult<()> {
-            self.log(format!("launch {id}"));
-            Ok(())
-        }
-        fn open(&mut self, p: &str) -> PResult<()> {
-            self.log(format!("open {p}"));
-            Ok(())
-        }
-        fn find_windows(&mut self, p: &str, _: bool) -> PResult<Vec<String>> {
-            Ok(if p == "dolphin" { vec!["w1".into()] } else { vec![] })
-        }
-        fn activate(&mut self, w: &str) -> PResult<()> {
-            self.log(format!("activate {w}"));
-            Ok(())
-        }
-    }
-
-    pub struct Answer(pub bool, pub Arc<M<u32>>);
-    impl Confirmer for Answer {
-        fn confirm(&self, _: &ActionContext, _: &Verdict) -> bool {
-            *self.1.lock().unwrap() += 1;
-            self.0
-        }
-    }
 
     fn tree() -> Vec<Node> {
         let mut loc = node(2, "text", "Location", (100.0, 10.0, 400.0, 30.0), &["focused"]);
@@ -665,6 +616,31 @@ pub(crate) mod tests {
         assert!(c.open_path("/nonexistent/waydive").is_err());
         assert_eq!(f.calls().len(), 1);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn screenshot_then_click_maps_to_screen() {
+        let (c, f, _, _) = make("dolphin", true, false);
+        assert!(c.click_in_screenshot(1.0, 1.0, false).is_err(), "needs a screenshot first");
+        let cap = c.screenshot(Some(1280)).unwrap();
+        assert_eq!(cap.size, (400, 300));
+        // image is half size: pixel (100, 50) -> global (200, 100)
+        let o = c.click_in_screenshot(100.0, 50.0, true).unwrap();
+        assert!(o.detail.starts_with("left click at (200,100)"), "{}", o.detail);
+        assert!(c.click_in_screenshot(401.0, 5.0, false).is_err(), "outside the image");
+        assert_eq!(f.calls(), ["screenshot", "click 200,100 left 2"]);
+    }
+
+    #[test]
+    fn screenshot_rejected_when_window_changes() {
+        let (c, f, _, _) = make("dolphin", true, false);
+        let mut popup = f.win.lock().unwrap().clone();
+        popup.id = "popup".into();
+        popup.frame = Rect::new(1543.0, 784.0, 444.0, 444.0);
+        *f.switch_after_shot.lock().unwrap() = Some(popup);
+        let e = c.screenshot(None).unwrap_err();
+        assert!(e.to_string().contains("changed during the screenshot"));
+        assert!(c.click_in_screenshot(10.0, 10.0, false).is_err());
     }
 
     #[test]

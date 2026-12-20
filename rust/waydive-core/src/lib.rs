@@ -9,4 +9,5 @@ pub mod geometry;
 pub mod keys;
 pub mod pointer;
 pub mod safety;
+pub mod testing;
 pub mod tree;

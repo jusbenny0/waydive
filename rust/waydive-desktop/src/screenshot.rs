@@ -10,16 +10,7 @@
 use std::io::Cursor;
 use waydive_core::geometry::Rect;
 
-#[derive(Debug, Clone)]
-pub struct Capture {
-    /// PNG as sent to a model (possibly resized).
-    pub png: Vec<u8>,
-    pub size: (u32, u32),
-    /// Physical capture size.
-    pub raw_size: (u32, u32),
-    /// Global logical rectangle shown in the image.
-    pub area: Rect,
-}
+pub use waydive_core::controller::Capture;
 
 /// The capture must be the logical area times one uniform scale, otherwise
 /// every point mapped from it would be off.

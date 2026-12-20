@@ -26,11 +26,15 @@ pub struct A11ySwitch {
     previous: bool,
 }
 
+/// Set while the switch is on because of us, for the signal handler.
+static ENABLED_BY_US: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl A11ySwitch {
     pub async fn enable() -> Result<Self> {
         let previous = atspi::connection::read_session_accessibility().await?;
         if !previous {
             atspi::connection::set_session_accessibility(true).await?;
+            ENABLED_BY_US.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(Self { previous })
     }
@@ -38,9 +42,27 @@ impl A11ySwitch {
     pub async fn restore(self) -> Result<()> {
         if !self.previous {
             atspi::connection::set_session_accessibility(false).await?;
+            ENABLED_BY_US.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(())
     }
+}
+
+/// On SIGTERM/SIGINT/SIGHUP: switch accessibility back off if we turned it
+/// on, then exit. (SIGKILL cannot be handled: known limitation.)
+pub fn restore_on_sigterm() {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGTERM, SIGINT, SIGHUP]) else { return };
+    std::thread::spawn(move || {
+        if signals.forever().next().is_some() {
+            if ENABLED_BY_US.load(std::sync::atomic::Ordering::SeqCst) {
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                    let _ = rt.block_on(atspi::connection::set_session_accessibility(false));
+                }
+            }
+            std::process::exit(0);
+        }
+    });
 }
 
 /// State names as the core expects them.

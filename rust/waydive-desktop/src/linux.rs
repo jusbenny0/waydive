@@ -13,7 +13,7 @@ use crate::kwin::{system_runner, KWin};
 use crate::uinput::{button_code, click_frames, combo_frames, scroll_frame, Ev, Uinput, UinputPointer, EV_KEY};
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use waydive_core::controller::{Confirmer, PResult, Platform, WindowInfo};
+use waydive_core::controller::{Capture, Confirmer, PResult, Platform, WindowInfo};
 use waydive_core::pointer::{move_to, LoopConfig};
 use waydive_core::safety::{zenity_command, ActionContext, Verdict};
 use waydive_core::tree::{Limits, Node, Snapshot};
@@ -215,6 +215,10 @@ impl Platform for LinuxPlatform {
 
     fn activate(&mut self, wid: &str) -> PResult<()> {
         self.kwin.activate(wid)
+    }
+
+    fn screenshot(&mut self, win: &WindowInfo, max_side: Option<u32>) -> PResult<Capture> {
+        crate::screenshot::capture_active_window(win.frame, None, max_side)
     }
 }
 
