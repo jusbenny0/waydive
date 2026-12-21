@@ -352,19 +352,24 @@ pub fn tasks<P: Platform>() -> Vec<Task<P>> {
             scripted: |l| {
                 let id = first_editable(&l.desk.observe(400).map_err(|e| e.to_string())?)?;
                 l.desk.type_text("mouse", Some(id), false, "auto").map_err(|e| e.to_string())?;
-                // Live 21. 12.: typed, but the check did not find the text (cause
-                // unknown, maybe interference). If the field still lacks it, type
-                // with keys once more into the same (now focused) field.
                 let has = |l: &mut Live<P>| l.desk.observe(400).is_ok_and(|s| s.nodes.iter().any(|n| n.editable && n.text.to_lowercase().contains("mouse")));
                 if !wait(|| has(l), Duration::from_secs(1)) {
-                    let id = first_editable(&l.desk.observe(400).map_err(|e| e.to_string())?)?;
-                    l.desk.type_text("mouse", Some(id), false, "keys").map_err(|e| e.to_string())?;
+                    // Live 21. 12. (third run): AT-SPI focus + keys did not show
+                    // the text either. Click the field with the real pointer, clear
+                    // it and type into whatever then has the keyboard focus.
+                    let snap = l.desk.observe(400).map_err(|e| e.to_string())?;
+                    let id = first_editable(&snap)?;
+                    let c = snap.by_id(id).map(|n| n.bbox.center()).ok_or("field vanished")?;
+                    l.desk.click(None, Some(c), "left", 1).map_err(|e| e.to_string())?;
+                    std::thread::sleep(Duration::from_millis(200));
+                    l.desk.key("ctrl+a").map_err(|e| e.to_string())?;
+                    l.desk.type_text("mouse", None, false, "keys").map_err(|e| e.to_string())?;
                     if !wait(|| has(l), Duration::from_secs(2)) {
                         // say what the field shows, so the next live run tells why
                         let s = l.desk.observe(400).map_err(|e| e.to_string())?;
                         let fields: Vec<String> = s.nodes.iter().filter(|n| n.editable || n.role == "text" || n.role == "entry")
                             .map(|n| format!("[{}] {} '{}' text={:?} states={:?}", n.id, n.role, n.name, n.text, n.states)).collect();
-                        return Err(format!("typed (AT-SPI, then keys) but no field shows 'mouse': {}", fields.join("; ")));
+                        return Err(format!("typed (AT-SPI, then click + keys) but no field shows 'mouse': {}", fields.join("; ")));
                     }
                 }
                 Ok(())

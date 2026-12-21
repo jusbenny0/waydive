@@ -64,6 +64,17 @@ section observes once before pressing the menu key. bench 4/6:
 been changed after this commit (`create_dir` action, keys fallback with a
 report of what the field shows) and were not part of this run.
 
+**21. 12. 2026, third run, commit `e73e73f`** (branch `windows`): parity,
+a11y, pointer, paste, say OK; bench 5/6 (`dolphin-new-folder` now passes via
+`create_dir`, 0.9 s). popup MISSING again: the reader fix (`189e058`) was
+committed after this run started. `settings-search` failed (1.4 s): AT-SPI
+insert and AT-SPI focus + keys both left the field without `mouse`; now a
+real click on the field, Ctrl+A and keys follow, and a failure lists the
+fields. The script stopped with "syntax error" in the model section because
+it was edited while running (bash reads scripts piecewise); it is now one
+block that bash reads whole before starting. The model section now reports
+how many of its 2 tasks passed instead of always DONE.
+
 ## After the run
 - Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.
 - Fix what failed on the work branch; write results into `docs/rust-plan.md`.

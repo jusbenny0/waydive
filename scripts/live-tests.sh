@@ -9,6 +9,10 @@
 # Results: live-results/<time>/ (outputs, screenshots, summary.txt).
 # Checklist and what to look for: docs/live-tests.md
 set -u
+# The whole script is one { ... } block, so bash reads it completely before
+# running anything: editing this file during a run cannot break the run
+# (seen 21. 12.: a mid-run edit gave "syntax error near unexpected token").
+{
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 if [[ "${1:-}" != "--live" ]]; then
@@ -147,10 +151,12 @@ model)  # local model, only when Ollama is up
     if "$BIN" bench check --base-url http://127.0.0.1:11434/v1 | grep -q "^ok   endpoint"; then
         "$BIN" bench synthetic > "$OUT/model-synthetic.txt" 2>&1
         "$BIN" bench tasks --decider local --tasks switch-window,dolphin-open-folder --live > "$OUT/model-tasks.txt" 2>&1
-        result model DONE "see model-*.txt"
+        result model DONE "$(grep -c '| ✓ |' "$OUT/model-tasks.txt")/2 tasks with the model; see model-*.txt"
     else result model SKIP "Ollama not running"; fi ;;
 *) echo "unknown section $s" ;;
 esac
 done
 echo "a11y after: $(a11y)" >> "$SUMMARY"
 echo; cat "$SUMMARY"
+exit
+}
