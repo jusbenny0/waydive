@@ -107,29 +107,36 @@ pub struct Reader {
 
 /// Menus that became visible, learned from AT-SPI events.
 ///
-/// Qt leaves popup windows (context menus, combo lists) out of the
-/// application's children (`topLevelObjects()` skips `Qt::Popup`), so walking
-/// the app never finds them; seen live 21. 12.: the Dolphin context menu was
-/// on screen, the app listed only its frame. A screen reader learns of them
-/// from `object:state-changed:showing` events, and so does this: a thread
-/// with its own connection registers for those events (Qt sends them only
-/// once someone has registered), keeps draining them (an undrained zbus
-/// queue would block the connection) and remembers the bus name and path of
-/// every menu that was shown. Readers check them later; ones no longer
-/// showing are skipped.
+/// Qt popups (context menus, combo lists) are not among the application's
+/// AT-SPI children: seen live 21. 12. (the Dolphin context menu was on
+/// screen, the app listed only its frame) and in an isolated session with a
+/// PyQt6 QMenu, where the menu was found only through its `showing` event.
+/// So a thread with its own connection registers for
+/// `object:state-changed` events (Qt sends them only once someone has
+/// registered), keeps draining them (an undrained zbus queue would block the
+/// connection) and remembers the bus name and path of every menu that was
+/// shown. Readers check them later; ones no longer showing are skipped.
+/// Limit: a menu that was already open before the watch started is not seen.
 #[derive(Clone, Default)]
 pub struct MenuWatch {
     seen: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
 
 impl MenuWatch {
+    /// Start the watch and wait (up to 2 s) until it is registered, so a
+    /// menu opened right after this is not missed.
     pub fn start() -> Self {
         let w = Self::default();
         let seen = w.seen.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
         let _ = std::thread::Builder::new().name("atspi-menus".into()).spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
-            let _ = rt.block_on(watch_menus(seen));
+            let _ = rt.block_on(watch_menus(seen, tx));
         });
+        if rx.recv_timeout(std::time::Duration::from_secs(2)).is_ok() {
+            // apps learn of the new listener from a registry signal
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         w
     }
 
@@ -139,13 +146,16 @@ impl MenuWatch {
     }
 }
 
-async fn watch_menus(seen: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>) -> Result<()> {
+async fn watch_menus(seen: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>, ready: std::sync::mpsc::Sender<()>) -> Result<()> {
     use atspi::events::object::StateChangedEvent;
     use futures_lite::StreamExt;
+    use tokio::time::timeout;
+    const T: std::time::Duration = std::time::Duration::from_millis(500);
     let conn = AccessibilityConnection::new().await?;
-    conn.register_event::<StateChangedEvent>().await?;
     let bus = conn.connection().clone();
     let mut stream = zbus::MessageStream::from(&bus);
+    conn.register_event::<StateChangedEvent>().await?;
+    let _ = ready.send(());
     while let Some(msg) = stream.next().await {
         // the Reader that started us is gone (e.g. a11y was switched off and on)
         if std::sync::Arc::strong_count(&seen) == 1 {
@@ -156,13 +166,17 @@ async fn watch_menus(seen: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>
         if ev.state != State::Showing || !ev.enabled {
             continue;
         }
-        let Ok(p) = ev.item.as_accessible_proxy(&bus).await else { continue };
-        let role = p.get_role().await.map(|r| r.name().to_string()).unwrap_or_default();
+        // short timeouts: one hung app must not stall the watch
+        let Ok(Ok(p)) = timeout(T, ev.item.as_accessible_proxy(&bus)).await else { continue };
+        let role = match timeout(T, p.get_role()).await {
+            Ok(Ok(r)) => r.name().to_string(),
+            _ => continue,
+        };
         // the menu itself, or the menu of a shown menu item
         let menu = if waydive_core::tree::POPUP_ROLES.contains(&role.as_str()) {
             Some(ev.item.clone())
         } else if role == "menu item" {
-            p.parent().await.ok().map(ObjectRefOwned::from)
+            timeout(T, p.parent()).await.ok().and_then(|r| r.ok()).map(ObjectRefOwned::from)
         } else {
             None
         };
@@ -370,6 +384,15 @@ impl Reader {
             let Some(r) = object_ref(&name, &path) else { continue };
             if !children.contains(&r) {
                 children.push(r);
+            }
+        }
+        if std::env::var_os("WAYDIVE_DEBUG_MENUS").is_some() {
+            for (name, path) in self.menus.menus().into_iter().rev().take(4) {
+                let Some(r) = object_ref(&name, &path) else { continue };
+                let Ok(t) = self.proxy(&r).await else { continue };
+                let role = t.get_role().await.map(|r| r.name().to_string()).unwrap_or_default();
+                let st: Vec<String> = t.get_state().await.map(|s| state_names(s).into_iter().collect()).unwrap_or_default();
+                eprintln!("menuwatch: {} {role} {{{}}} n={} {:?}", if name == app_bus { "this" } else { "other" }, st.join(","), t.child_count().await.unwrap_or(0), self.extents(&r).await);
             }
         }
         for c in children {
