@@ -101,11 +101,32 @@ pub fn state_names(ss: StateSet) -> BTreeSet<String> {
 
 pub struct Reader {
     conn: AccessibilityConnection,
+    started: std::time::Instant,
 }
+
+/// Apps that were running before accessibility was switched on register on
+/// the AT-SPI bus only some time after the switch (seen live 21. 12.: the
+/// first observe right after start found no Dolphin and returned an empty
+/// tree, so the open context menu was missed). This long after connecting,
+/// a missing app is waited for; later a missing app is answered at once.
+pub const REGISTER_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
 
 impl Reader {
     pub async fn connect() -> Result<Self> {
-        Ok(Self { conn: AccessibilityConnection::new().await? })
+        Ok(Self { conn: AccessibilityConnection::new().await?, started: std::time::Instant::now() })
+    }
+
+    /// [`Reader::find_app`], waiting up to [`REGISTER_GRACE`] after connecting.
+    pub async fn find_app_waiting(&self, pid: u32) -> Result<Option<ObjectRefOwned>> {
+        loop {
+            if let Some(a) = self.find_app(pid).await? {
+                return Ok(Some(a));
+            }
+            if self.started.elapsed() >= REGISTER_GRACE {
+                return Ok(None);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
     }
 
     fn bus(&self) -> &zbus::Connection {
@@ -150,7 +171,7 @@ impl Reader {
 
     /// Every toplevel of the app with role, name, states and size (diagnostics).
     pub async fn describe_toplevels(&self, pid: u32) -> Result<Vec<String>> {
-        let Some(app) = self.find_app(pid).await? else { return Ok(vec!["no AT-SPI app for this pid".into()]) };
+        let Some(app) = self.find_app_waiting(pid).await? else { return Ok(vec!["no AT-SPI app for this pid".into()]) };
         let p = self.proxy(&app).await?;
         let mut out = vec![];
         for (i, top) in p.get_children().await?.into_iter().enumerate() {
@@ -258,7 +279,7 @@ impl Reader {
 
     pub async fn snapshot(&self, pid: u32, title: &str, wm_class: &str, frame: Rect, limits: &Limits) -> Result<Snapshot> {
         let mut snap = Snapshot { window_title: title.into(), app: wm_class.into(), ..Default::default() };
-        let Some(app) = self.find_app(pid).await? else { return Ok(snap) };
+        let Some(app) = self.find_app_waiting(pid).await? else { return Ok(snap) };
         if let Ok(p) = self.proxy(&app).await {
             snap.app = p.name().await.unwrap_or_else(|_| wm_class.into());
         }

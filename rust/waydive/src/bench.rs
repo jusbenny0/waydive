@@ -359,6 +359,13 @@ pub fn tasks<P: Platform>() -> Vec<Task<P>> {
                 if !wait(|| has(l), Duration::from_secs(1)) {
                     let id = first_editable(&l.desk.observe(400).map_err(|e| e.to_string())?)?;
                     l.desk.type_text("mouse", Some(id), false, "keys").map_err(|e| e.to_string())?;
+                    if !wait(|| has(l), Duration::from_secs(2)) {
+                        // say what the field shows, so the next live run tells why
+                        let s = l.desk.observe(400).map_err(|e| e.to_string())?;
+                        let fields: Vec<String> = s.nodes.iter().filter(|n| n.editable || n.role == "text" || n.role == "entry")
+                            .map(|n| format!("[{}] {} '{}' text={:?} states={:?}", n.id, n.role, n.name, n.text, n.states)).collect();
+                        return Err(format!("typed (AT-SPI, then keys) but no field shows 'mouse': {}", fields.join("; ")));
+                    }
                 }
                 Ok(())
             },
