@@ -94,12 +94,19 @@ popup)  # context menu appears first in observe; screenshot to compare positions
     # observe first (Dolphin registers on the a11y bus), then right-click the first
     # folder with the real pointer and read again. The Menu key opened no menu in
     # the 4th run (21. 12.: nothing in the screenshot nor among the app's toplevels).
-    mcp '{"name":"observe","arguments":{"max_elements":3}}' '{"name":"click","arguments":{"element":1,"button":"right"}}' '{"name":"observe","arguments":{}}' > "$OUT/popup.txt" 2>&1
+    # Keep the a11y bus on for the whole section: each process that turns it on
+    # and off again could make Qt drop the menu's accessible (6th run: no popup
+    # among the toplevels after the server had switched the bus off).
+    busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true; sleep 1
+    mcp '{"name":"observe","arguments":{"max_elements":3}}' '{"name":"click","arguments":{"element":1,"button":"right"}}' '{"name":"observe","arguments":{}}' '{"name":"observe","arguments":{}}' > "$OUT/popup.txt" 2>&1
+    # whole laptop screen (the window screenshot leaves popups out): is a menu open at all?
+    spectacle -b -n -m -o "$OUT/popup-monitor.png" >/dev/null 2>&1
     "$TOPS" > "$OUT/popup-toplevels.txt" 2>&1          # while the menu is still open
     mcp '{"name":"screenshot","arguments":{}}' >> "$OUT/popup.txt" 2>&1   # (the screenshot may close the menu)
     mv -f "$OUT/shot-1.png" "$OUT/popup-shot.png" 2>/dev/null
     if grep -q "^popup open:" "$OUT/popup.txt"; then result popup OK "header present; check popup coordinates in popup.txt vs popup-shot.png"
-    else result popup MISSING "no popup header; roles of the app's windows are in popup-toplevels.txt"; fi
+    else result popup MISSING "no popup header; app windows in popup-toplevels.txt, screen in popup-monitor.png (menu open or not)"; fi
+    restore
     mcp '{"name":"press_key","arguments":{"combo":"escape"}}' >/dev/null 2>&1
     # why F10 (New Folder) never opens a dialog: what does the app show after it?
     mcp '{"name":"press_key","arguments":{"combo":"f10"}}' > "$OUT/f10.txt" 2>&1; sleep 1.5

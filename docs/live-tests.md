@@ -96,6 +96,16 @@ Suspected: the reader asks for `character_count` characters and the Qt Quick
 field reports 0; the reader now reads to the end when the count is 0. The
 `settings` section checks exactly this.
 
+**21. 12. 2026, sixth run, commit `bc4bbac`**: same as the fifth. settings-search:
+after typing, the list showed only 'Mouse & Touchpad' and 'Mouse', so the
+search worked; the Qt Quick field's text reads as empty over AT-SPI. The
+check now compares the module list with the one before typing (shorter and
+still has an item named like 'mouse'). popup: the right click selected the
+folder, no popup among the toplevels; the window screenshot cannot show a
+popup. The section now keeps the a11y bus on throughout (no off/on between
+processes), observes twice and saves the whole laptop screen
+(`popup-monitor.png`) to tell whether a menu was open at all.
+
 ## After the run
 - Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.
 - Fix what failed on the work branch; write results into `docs/rust-plan.md`.
