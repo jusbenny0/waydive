@@ -295,6 +295,8 @@ class VoiceWindow(QWidget):
         self.mcp_file.write_text(json.dumps(vc.mcp_config(WAYDIVE_BIN, DRY, str(PRESENCE_SOCK) if CURSOR else None, shell)),
                                  encoding="utf-8")
         self.answer = ""
+        self.steps = 0
+        self.t_task = time.time()
         self.paused = False
         self.pending: list[QLocalSocket] = []   # waydive actions waiting for "go"
         self.muted = os.environ.get("WAYDIVE_VOICE_MUTE") == "1"
@@ -328,7 +330,7 @@ class VoiceWindow(QWidget):
         self.bar.setWindowTitle("Waydive lišta")
         self.bar.muted = self.muted
         self.bar_layer = layer_shell.make_layer(self.bar, layer=layer_shell.LAYER_TOP, anchors=layer_shell.ANCHOR_TOP,
-                                                keyboard=layer_shell.KEYBOARD_NONE, margins=(0, 6, 0, 0))
+                                                keyboard=layer_shell.KEYBOARD_NONE, margins=(0, 12 - skin.TopBar.ST, 0, 0))
         if not self.bar_layer:  # X11/offscreen: an ordinary frameless always-on-top window
             self.bar.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                                     | Qt.WindowType.Tool)
@@ -342,13 +344,16 @@ class VoiceWindow(QWidget):
         self.bar.resume.connect(self.resume)
         self.bar.panel.connect(lambda: self.hide() if self.isVisible() else self.show())
 
-    def bar_state(self, state: str, text: str | None = None):
-        self.bar.set_state(state, text)
+    def bar_state(self, state: str, text: str | None = None, suffix: str = ""):
+        self.bar.set_state(state, text, suffix)
         if not self.bar.isVisible():
             self.bar.show()
         self.hide_timer.stop()
         if state in ("idle", "done", "error"):
             self.hide_timer.start()
+
+    def step_suffix(self) -> str:
+        return f"Step {self.steps}" if self.steps else ""
 
     def maybe_hide_bar(self):
         if self.proc is None and not self.listening and not self.transcribing and not self.isVisible():
@@ -418,7 +423,7 @@ class VoiceWindow(QWidget):
             return
         kind, x, y = req.get("kind", ""), req.get("x"), req.get("y")
         if req.get("desc"):
-            self.bar_state("paused" if self.paused else "working", "→ " + str(req["desc"])[:90])
+            self.bar_state("paused" if self.paused else "working", str(req["desc"]), self.step_suffix())
         if x is None or y is None or not self.overlays:
             self.go_when_free(c)
             return
@@ -473,7 +478,7 @@ class VoiceWindow(QWidget):
         self.driver.set_paused(False)
         self.watch.quiet(1.2)  # the click on Continue itself is not "taking the mouse"
         self.watch.armed = self.proc is not None
-        self.bar_state("working", "Pokračuji…")
+        self.bar_state("working", "Continuing…", self.step_suffix())
         # the user had the desktop meanwhile: an action prepared before may now
         # hit another window or place. Not done; the model looks again.
         self.release_pending("cancel paused while the user used the computer; the screen may have changed: "
@@ -525,7 +530,7 @@ class VoiceWindow(QWidget):
         self.heard.setText("")
         self.set_status("Poslouchám… (mluv, ticho = konec)")
         self.speaker.stop()
-        self.bar_state("listening", "Mluv, ticho = konec")
+        self.bar_state("listening", "")
         self.rec.start()
 
     def on_level(self, db: float):
@@ -544,7 +549,7 @@ class VoiceWindow(QWidget):
         if audio is None:
             if not self.status.text().startswith("Zastaveno"):
                 self.set_status("Nic jsem neslyšel")
-                self.bar_state("idle", "Nic jsem neslyšel")
+                self.bar_state("idle", "Nothing heard. What should I do?")
             self.busy(False)
             return
         self.set_status("Přepisuji…")
@@ -573,7 +578,9 @@ class VoiceWindow(QWidget):
         self.answer = ""
         self.paused = False
         self.driver.placed = False
-        self.bar_state("working", "„" + text + "“")
+        self.steps = 0
+        self.t_task = time.time()
+        self.bar_state("transcribing", "")   # "Thinking…" until the first step
         # the tools act on the active window: give the focus back to the
         # window the user was in if ours took it (button click, typing)
         _, cls = active_window()
@@ -622,7 +629,8 @@ class VoiceWindow(QWidget):
                     self.set_status(line.text[:80])
                     self.answer = line.text
                 elif line.kind == "tool" and not self.paused:
-                    self.bar_state("working", line.text)
+                    self.steps += 1
+                    self.bar_state("working", line.text, self.step_suffix())
                 self.add(line.kind, line.text)
 
     def on_proc_error(self, err):
@@ -652,11 +660,11 @@ class VoiceWindow(QWidget):
         if self.saw_auth_problem:
             self.bar_state("error", vc.AUTH_HINT)
         elif self.stopped:
-            self.bar_state("idle", "Zastaveno")
+            self.bar_state("idle", "Stopped. What should I do?")
         elif code not in (0, None):
-            self.bar_state("error", "Něco se nepovedlo (podrobnosti: klikni na lištu)")
+            self.bar_state("error", "Something went wrong. Click the bar for details.")
         else:
-            self.bar_state("done", self.answer or "Hotovo")
+            self.bar_state("done", self.answer or "Done", f"{time.time() - self.t_task:.1f} s")
             if self.answer and not self.muted:
                 self.speaker.say(self.answer)
         self.busy(False)
@@ -681,7 +689,7 @@ class VoiceWindow(QWidget):
             self.proc.terminate()
             QTimer.singleShot(2000, lambda p=self.proc: p and p.state() != QProcess.ProcessState.NotRunning and p.kill())
         self.set_status("Zastaveno")
-        self.bar_state("idle", "Zastaveno")
+        self.bar_state("idle", "Stopped. What should I do?")
 
     def toggle(self):
         """KDE shortcut: listen; while listening finish now; while working stop."""

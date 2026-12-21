@@ -96,3 +96,18 @@ wisprflow.ai/post/flow-on-linux, wisprflow.ai/pricing,
 archlinux.org/packages/?q=whisper,
 huggingface.co/openai/whisper-large-v3-turbo,
 huggingface.co/nvidia/parakeet-tdt-0.6b-v3.
+
+## Bar look (design v3, Adam 21. 12.)
+
+- Accent pink `#FF6FAE` (text on it `#2B0A1A`); surface `#16171A` at 96 %; font Inter.
+- Bar 880 × 88 px at the top centre, text 20 px, buttons 56 px. Text is never cut: it wraps and the bar grows
+  downward by 28 px per line (lines 1–2 end before the buttons, later lines run under them). The buttons stay on
+  the first row. Above screen height − 24 px the newest lines stay visible.
+- Agent cursor: the icon set's `cursor` glyph at 44 px in the accent with a white outline and a "Waydive" tag;
+  grey with "Paused" while the user has the mouse. Trail = path of the last 0.24 s, 8 px → 0; click ripple 8 → 30 px in 0.45 s.
+- Icons come from one set at a time: `voice/icons/<set>/` with the files `mic`, `speaker`, `speaker-muted`,
+  `stop`, `pause`, `cursor`, `check`, `warning`, `chevron-down` (`.svg`). Choose with `WAYDIVE_ICONS=<set>`
+  (default `phosphor`). Bundled, each with its licence: phosphor (MIT), material-symbols-rounded (Apache-2.0),
+  fluent-filled (MIT), tabler-filled (MIT), iconoir (MIT), heroicons-solid (MIT), lucide (ISC). A missing file falls
+  back to phosphor. The cursor hotspot is known only for phosphor; other sets use 13 % of the box until measured.
+- Not done yet: height and cross-fade animations (the bar changes size at once), the speaker ring follows no TTS level.

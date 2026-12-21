@@ -12,93 +12,95 @@ itself, so the animation never slows the control down.
 from __future__ import annotations
 
 import math
+import os
 import random
 import time
 from collections import deque
+from pathlib import Path
 
 from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath,
-                         QPen, QRadialGradient)
+from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QFontMetricsF, QImage, QPainter, QPainterPath,
+                         QPen, QTextCharFormat, QTextLayout, QTextOption)
+from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QWidget
 
 import cursor_path as cp
 
-ACCENT = QColor("#7C8CFF")       # Waydive blue-violet: bar accents and the agent cursor
-ACCENT_2 = QColor("#B07CFF")
-AMBER = QColor("#FFB547")        # paused: the user has the mouse
-GREEN = QColor("#4ADE80")
-RED = QColor("#FF6B6B")
-GLASS = QColor(18, 19, 26, 235)
-FG = QColor(240, 242, 255)
-DIM = QColor(240, 242, 255, 140)
+ACCENT = QColor("#FF6FAE")       # Waydive pink (Adam, 21. 12.): live audio, paused, the agent cursor
+ON_ACCENT = QColor("#2B0A1A")    # text and icons on the accent
+SURFACE = QColor(22, 23, 26, 245)   # #16171A @ 96 %: works without backdrop blur
+STROKE = QColor(255, 255, 255, 28)
+TEXT = QColor(255, 255, 255, 240)
+TEXT_DIM = QColor(255, 255, 255, 150)
+TEXT_OFF = QColor(255, 255, 255, 82)
+BTN_FILL = QColor(255, 255, 255, 20)
+BTN_HOVER = QColor(255, 255, 255, 33)
+BTN_OFF = QColor(255, 255, 255, 10)
+SOLID = QColor("#F1F1F2")
+ON_SOLID = QColor("#121316")
 FONT = "Inter"
 
-STATE_TEXT = {
-    "idle": "Řekni, co mám udělat",
-    "listening": "Poslouchám",
-    "transcribing": "Rozumím…",
-    "working": "Pracuji",
-    "speaking": "Odpovídám",
-    "done": "Hotovo",
-    "paused": "Waydive právě pracuje",
-    "error": "Něco se nepovedlo",
-}
+
+def rgba(c: QColor, a: float) -> QColor:
+    c = QColor(c)
+    c.setAlphaF(a)
+    return c
 
 
 def _font(px: int, weight=QFont.Weight.Normal) -> QFont:
     f = QFont(FONT)
     f.setPixelSize(px)
     f.setWeight(weight)
+    f.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     return f
 
 
 # ------------------------------------------------------------------- icons
-def icon_mic(p: QPainter, c: QPointF, s: float, color: QColor, slash: bool = False):
-    pen = QPen(color, s * 0.11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    w, h = s * 0.36, s * 0.56
-    p.drawRoundedRect(QRectF(c.x() - w / 2, c.y() - s * 0.42, w, h), w / 2, w / 2)
-    arc = QRectF(c.x() - s * 0.3, c.y() - s * 0.25, s * 0.6, s * 0.5)
-    p.drawArc(arc, 200 * 16, 140 * 16)
-    p.drawLine(QPointF(c.x(), c.y() + s * 0.25), QPointF(c.x(), c.y() + s * 0.4))
-    if slash:
-        p.drawLine(QPointF(c.x() - s * 0.38, c.y() - s * 0.38), QPointF(c.x() + s * 0.38, c.y() + s * 0.38))
+# One icon set at a time, from voice/icons/<set>/<role>.svg (mic, speaker,
+# speaker-muted, stop, pause, cursor, check, warning, chevron-down,
+# chevron-up, caret-right). Swap the set with WAYDIVE_ICONS=<folder>.
+ICON_DIR = Path(__file__).resolve().parent / "icons"
+ICON_SET = os.environ.get("WAYDIVE_ICONS", "phosphor")
+_icons: dict = {}
 
 
-def icon_speaker(p: QPainter, c: QPointF, s: float, color: QColor, muted: bool):
-    pen = QPen(color, s * 0.11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    body = QPainterPath()
-    x, y = c.x() - s * 0.32, c.y()
-    body.moveTo(x, y - s * 0.12)
-    body.lineTo(x + s * 0.14, y - s * 0.12)
-    body.lineTo(x + s * 0.32, y - s * 0.3)
-    body.lineTo(x + s * 0.32, y + s * 0.3)
-    body.lineTo(x + s * 0.14, y + s * 0.12)
-    body.lineTo(x, y + s * 0.12)
-    body.closeSubpath()
-    p.setBrush(QBrush(color))
-    p.drawPath(body)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    if muted:
-        p.drawLine(QPointF(c.x() + s * 0.12, y - s * 0.14), QPointF(c.x() + s * 0.4, y + s * 0.14))
-        p.drawLine(QPointF(c.x() + s * 0.12, y + s * 0.14), QPointF(c.x() + s * 0.4, y - s * 0.14))
-    else:
-        p.drawArc(QRectF(c.x() - s * 0.1, y - s * 0.2, s * 0.36, s * 0.4), -50 * 16, 100 * 16)
-        p.drawArc(QRectF(c.x() - s * 0.16, y - s * 0.34, s * 0.6, s * 0.68), -50 * 16, 100 * 16)
+def icon_image(role: str, size: float, color: QColor, dpr: float = 1.0) -> QImage:
+    """The role's SVG rendered at size px and tinted with color (fill or stroke icons alike)."""
+    key = (ICON_SET, role, size, color.rgba(), dpr)
+    img = _icons.get(key)
+    if img is None:
+        path = ICON_DIR / ICON_SET / f"{role}.svg"
+        if not path.exists():
+            path = ICON_DIR / "phosphor" / f"{role}.svg"
+        px = max(1, round(size * dpr))
+        img = QImage(px, px, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        r = QSvgRenderer(str(path))
+        q = QPainter(img)
+        q.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r.render(q)
+        q.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        q.fillRect(img.rect(), color)
+        q.end()
+        img.setDevicePixelRatio(dpr)
+        _icons[key] = img
+    return img
 
 
-def icon_stop(p: QPainter, c: QPointF, s: float, color: QColor):
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QBrush(color))
-    w = s * 0.42
-    p.drawRoundedRect(QRectF(c.x() - w / 2, c.y() - w / 2, w, w), s * 0.08, s * 0.08)
+def draw_icon(p: QPainter, role: str, cx: float, cy: float, size: float, color: QColor):
+    dpr = p.device().devicePixelRatioF() if p.device() else 1.0
+    p.drawImage(QRectF(cx - size / 2, cy - size / 2, size, size), icon_image(role, size, color, max(1.0, dpr * 2)))
 
 
 # ------------------------------------------------------------------ top bar
 class TopBar(QWidget):
-    """The pill. `set_state(state, text)`; buttons emit mic/mute/stop/cancel/resume."""
+    """The bar (design v3, docs/voice.md). `set_state(state, text, suffix)`;
+    buttons emit mic/mute/stop/cancel/resume/panel.
+
+    The text is never cut: it wraps and the bar grows downward (lines 1–2 end
+    before the buttons, later lines run under them). Buttons stay on the first
+    row, so they never move while the text grows.
+    """
     mic = pyqtSignal()
     mute = pyqtSignal()
     stop = pyqtSignal()
@@ -106,190 +108,225 @@ class TopBar(QWidget):
     resume = pyqtSignal()
     panel = pyqtSignal()
 
-    H = 56
-    PAD = 8      # room for the soft shadow around the pill
+    W, ROW, R = 880, 88, 44          # width, one-line height, corner radius
+    PAD_L, PAD_R = 36, 16
+    BTN, GAP, STOP_W = 56, 10, 116
+    LINE_H = 28
+    SX, ST, SB = 16, 4, 26           # transparent room for the shadow: sides, top, bottom
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.state = "idle"
         self.text = ""
+        self.suffix = ""
         self.muted = False
-        self.level = 0.0           # 0..1 microphone level, drives the wave
-        self.t0 = time.monotonic()
-        self.clock = None          # fixed time for renders
+        self.level = 0.0           # 0..1 live audio level, drives the ring
+        self.clock = None          # kept for renders (nothing in the bar animates on its own)
         self._buttons: list[tuple[QRectF, str]] = []
         self._hover = ""
         self.setMouseTracking(True)
-        self.setFixedSize(self.size_for("idle"))
-        self._anim = QTimer(self, interval=16, timeout=self.update)
-        self._anim.start()
+        self._relayout()
 
-    @staticmethod
-    def size_for(state: str):
-        from PyQt6.QtCore import QSize
-        return QSize((640 if state == "paused" else 560) + 2 * TopBar.PAD, TopBar.H + TopBar.PAD + 10)
+    # ---------------------------------------------------------- layout
+    def width_now(self) -> float:
+        scr = self.screen()
+        if scr is not None and scr.geometry().width() < self.W + 48:
+            return scr.geometry().width() - 48
+        return self.W
 
-    def now(self) -> float:
-        return self.clock if self.clock is not None else time.monotonic() - self.t0
+    def max_height(self) -> float:
+        scr = self.screen()
+        return (scr.geometry().height() - 24 - self.ST - self.SB) if scr is not None else 2000
 
-    def set_state(self, state: str, text: str | None = None):
+    def spec(self) -> dict:
+        s, t = self.state, self.text
+        live = {"listening": "mic", "speaking": "speaker"}.get(s, "")
+        if s == "speaking" and self.muted:
+            live = ""
+        d = dict(left="", left_accent=False, text=t, dim=False, live=live, chev=s in ("working", "speaking", "done", "error"),
+                 stop={"listening": "on", "transcribing": "solid", "working": "solid", "speaking": "solid"}.get(s, "off"))
+        if s == "idle":
+            d["text"] = t or "What should I do?"
+        elif s == "listening" and not t:
+            d.update(text="Listening…", dim=True)
+        elif s == "transcribing":
+            d.update(text="Thinking…", dim=True)
+        elif s == "working":
+            d["left"] = "cursor"
+        elif s == "done":
+            d["left"] = "check"
+        elif s == "error":
+            d["left"] = "warning"
+        elif s == "paused":
+            d.update(left="pause", left_accent=True, text="Waydive is working right now")
+        return d
+
+    def text_box(self, d: dict, w: float) -> tuple[float, float, float]:
+        """-> (x, narrow width, wide width) of the text, from the bar's left edge."""
+        if self.state == "paused":
+            right = w - self.PAD_R - 124 - self.GAP - 104 - self.GAP
+        else:
+            right = w - self.PAD_R - self.STOP_W - 3 * self.GAP - 2 * self.BTN
+            if d["chev"]:
+                right -= 44
+        x = 76 if d["left"] else self.PAD_L
+        return x, right - 16 - x, w - x - self.PAD_L
+
+    def layout_text(self, d: dict, w: float) -> tuple[QTextLayout, int]:
+        x, narrow, wide = self.text_box(d, w)
+        suffix = "You have the mouse" if self.state == "paused" else self.suffix
+        full = d["text"] + ("\u2003" + suffix if suffix else "")
+        lay = QTextLayout(full, _font(20, QFont.Weight.Medium))
+        opt = QTextOption()
+        opt.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        lay.setTextOption(opt)
+        if suffix:
+            fr = QTextLayout.FormatRange()
+            fr.start, fr.length = len(d["text"]), len(full) - len(d["text"])
+            cf = QTextCharFormat()
+            cf.setForeground(TEXT_DIM)
+            cf.setFont(_font(20, QFont.Weight.Normal))
+            fr.format = cf
+            lay.setFormats([fr])
+        lay.beginLayout()
+        n = 0
+        while True:
+            ln = lay.createLine()
+            if not ln.isValid():
+                break
+            ln.setLineWidth(narrow if n < 2 else wide)
+            ln.setPosition(QPointF(0, n * self.LINE_H + (self.LINE_H - ln.height()) / 2))
+            n += 1
+        lay.endLayout()
+        return lay, max(1, n)
+
+    def bar_height(self) -> float:
+        _, n = self.layout_text(self.spec(), self.width_now())
+        return self.ROW + (n - 1) * self.LINE_H
+
+    def _relayout(self):
+        h = min(self.bar_height(), self.max_height())
+        self.setFixedSize(int(self.width_now() + 2 * self.SX), int(h + self.ST + self.SB))
+
+    def set_state(self, state: str, text: str | None = None, suffix: str = ""):
         self.state = state
         if text is not None:
             self.text = text
-        self.setFixedSize(self.size_for(state))
+        self.suffix = suffix
+        self._relayout()
         self.update()
 
     # ---------------------------------------------------------- painting
     def paintEvent(self, _):
+        d = self.spec()
+        w = self.width_now()
+        lay, n = self.layout_text(d, w)
+        h = min(self.ROW + (n - 1) * self.LINE_H, self.max_height())
+        rect = QRectF(self.SX, self.ST, w, h)
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.PAD, 2, self.width() - 2 * self.PAD, self.H)
-        rad = r.height() / 2
-        # soft shadow
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing
+                         | QPainter.RenderHint.SmoothPixmapTransform)
         p.setPen(Qt.PenStyle.NoPen)
-        for i, a in ((8, 10), (6, 16), (4, 22), (2, 30)):
+        for i, a in ((12, 7), (9, 10), (6, 14), (3, 22), (1, 30)):   # soft shadow without a blur pass
             p.setBrush(QColor(0, 0, 0, a))
-            p.drawRoundedRect(r.adjusted(-i * 0.5, i * 0.6, i * 0.5, i * 0.9), rad + i * 0.5, rad + i * 0.5)
-        p.setBrush(GLASS)
-        accent = self.accent()
-        border = QLinearGradient(r.topLeft(), r.topRight())
-        border.setColorAt(0, QColor(accent.red(), accent.green(), accent.blue(), 150 if self.state != "idle" else 40))
-        border.setColorAt(0.5, QColor(255, 255, 255, 28))
-        border.setColorAt(1, QColor(255, 255, 255, 18))
-        p.setPen(QPen(QBrush(border), 1.2))
-        p.drawRoundedRect(r, rad, rad)
+            p.drawRoundedRect(rect.adjusted(-i * 0.6, i * 0.5, i * 0.6, i * 1.1), self.R + i * 0.6, self.R + i * 0.6)
+        p.setBrush(SURFACE)
+        p.drawRoundedRect(rect, self.R, self.R)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        border = rgba(ACCENT, 0.55) if self.state == "paused" else STROKE
+        p.setPen(QPen(border, 1))
+        p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), self.R - .5, self.R - .5)
 
-        x = r.left() + 14
-        self.paint_orb(p, QPointF(x + 14, r.center().y()), accent)
-        x += 40
+        cy = rect.top() + self.ROW / 2
+        right = rect.right() - self.PAD_R
         self._buttons = []
-        right = r.right() - 10
         if self.state == "paused":
-            right = self.paint_text_button(p, right, "Pokračovat", "resume", accent, filled=True)
-            right = self.paint_text_button(p, right - 8, "Zrušit", "cancel", accent, filled=False)
+            right = self.pill(p, right, cy, "Continue", "resume", "accent", 124) - self.GAP
+            self.pill(p, right, cy, "Cancel", "cancel", "ghost", 104)
         else:
-            for name in ("stop", "mute", "mic"):
-                right = self.paint_icon_button(p, right, name, accent)
-        # texts
-        p.setPen(DIM if self.state != "paused" else AMBER)
-        p.setFont(_font(11, QFont.Weight.DemiBold))
-        label = STATE_TEXT.get(self.state, self.state).upper() if self.state != "paused" else STATE_TEXT["paused"]
-        if self.state == "paused":
-            p.setFont(_font(13, QFont.Weight.DemiBold))
-            p.drawText(QRectF(x, r.top() + 9, right - x - 10, 20), Qt.AlignmentFlag.AlignVCenter, label)
-            p.setPen(DIM)
-            p.setFont(_font(12))
-            p.drawText(QRectF(x, r.top() + 28, right - x - 10, 18), Qt.AlignmentFlag.AlignVCenter,
-                       "Pohnul jsi myší, tak čekám. Myš je tvoje.")
-        elif not self.text:
-            p.setPen(FG)
-            p.setFont(_font(14, QFont.Weight.Medium))
-            p.drawText(QRectF(x, r.top(), right - x - 10, r.height()), Qt.AlignmentFlag.AlignVCenter,
-                       STATE_TEXT.get(self.state, self.state))
-        else:
-            p.drawText(QRectF(x, r.top() + 9, right - x - 10, 16), Qt.AlignmentFlag.AlignVCenter, self.spaced(label))
-            p.setPen(FG)
-            p.setFont(_font(14, QFont.Weight.Medium))
-            fm = QFontMetrics(p.font())
-            text = fm.elidedText(self.text, Qt.TextElideMode.ElideLeft, int(right - x - 12))
-            p.drawText(QRectF(x, r.top() + 25, right - x - 10, 22), Qt.AlignmentFlag.AlignVCenter, text)
+            stop = d["stop"]
+            right = self.pill(p, right, cy, "Stop", "stop", {"solid": "solid", "on": "normal", "off": "off"}[stop],
+                              self.STOP_W, "stop") - self.GAP
+            self.circle(p, right - self.BTN / 2, cy, "speaker-muted" if self.muted else "speaker", "mute",
+                        d["live"] == "speaker")
+            right -= self.BTN + self.GAP
+            self.circle(p, right - self.BTN / 2, cy, "mic", "mic", d["live"] == "mic")
+            right -= self.BTN + self.GAP
+            if d["chev"]:
+                c = QRectF(right - 40, cy - 20, 40, 40)
+                if self._hover == "panel":
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(BTN_FILL)
+                    p.drawEllipse(c)
+                draw_icon(p, "chevron-down", c.center().x(), cy, 18, TEXT_DIM)
+                self._buttons.append((c, "panel"))
+        if d["left"]:
+            draw_icon(p, d["left"], rect.left() + 46, cy, 28, ACCENT if d["left_accent"] else rgba(QColor("white"), 0.86))
+        x, _, _ = self.text_box(d, w)
+        p.setPen(TEXT_DIM if d["dim"] else TEXT)
+        top = rect.top() + (self.ROW - self.LINE_H) / 2
+        overflow = (n - 1) * self.LINE_H + self.ROW - h      # taller than the screen: keep the newest lines
+        p.setClipRect(rect.adjusted(0, 8, 0, -8))
+        lay.draw(p, QPointF(rect.left() + x, top - max(0.0, overflow)))
         p.end()
 
-    @staticmethod
-    def spaced(s: str) -> str:
-        return s  # letter spacing via font would be nicer; kept simple
-
-    def accent(self) -> QColor:
-        return {"paused": AMBER, "done": GREEN, "error": RED}.get(self.state, ACCENT)
-
-    def paint_orb(self, p: QPainter, c: QPointF, accent: QColor):
-        t = self.now()
-        s = self.state
-        if s == "listening":
-            # live wave: 5 bars, height from the mic level and a little motion
+    def circle(self, p: QPainter, cx: float, cy: float, role: str, name: str, live: bool):
+        r = self.BTN / 2
+        if live:
+            lv = max(0.0, min(1.0, self.level))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(rgba(ACCENT, 0.22 + 0.48 * lv), 2))
+            rr = r + 2 + 4 * lv
+            p.drawEllipse(QPointF(cx, cy), rr, rr)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(accent)
-            for i in range(5):
-                k = 0.35 + 0.65 * abs(math.sin(t * 6 + i * 1.3)) * (0.4 + self.level)
-                h = 6 + 18 * min(1.0, k)
-                p.drawRoundedRect(QRectF(c.x() - 13 + i * 6, c.y() - h / 2, 3.2, h), 1.6, 1.6)
-            return
-        g = QRadialGradient(c, 16)
-        g.setColorAt(0, QColor(accent.red(), accent.green(), accent.blue(), 90))
-        g.setColorAt(1, QColor(accent.red(), accent.green(), accent.blue(), 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(g))
-        p.drawEllipse(c, 16, 16)
-        if s in ("working", "transcribing", "paused"):
-            # a comet running round the ring
-            speed = 0.0 if s == "paused" else 1.6
-            a0 = (t * speed * 360) % 360
-            for i in range(14):
-                col = QColor(accent)
-                col.setAlpha(int(255 * (1 - i / 14)))
-                p.setPen(QPen(col, 2.6, cap=Qt.PenCapStyle.RoundCap))
-                p.drawArc(QRectF(c.x() - 10, c.y() - 10, 20, 20), int(-(a0 - i * 12) * 16), int(-10 * 16))
-            if s == "paused":
-                p.setPen(QPen(AMBER, 2.4, cap=Qt.PenCapStyle.RoundCap))
-                p.drawLine(QPointF(c.x() - 2.5, c.y() - 4), QPointF(c.x() - 2.5, c.y() + 4))
-                p.drawLine(QPointF(c.x() + 2.5, c.y() - 4), QPointF(c.x() + 2.5, c.y() + 4))
-        elif s == "done":
-            p.setPen(QPen(GREEN, 2.6, cap=Qt.PenCapStyle.RoundCap, join=Qt.PenJoinStyle.RoundJoin))
-            path = QPainterPath(QPointF(c.x() - 6, c.y()))
-            path.lineTo(c.x() - 1.5, c.y() + 4.5)
-            path.lineTo(c.x() + 6.5, c.y() - 4.5)
-            p.drawPath(path)
-        elif s == "speaking":
-            p.setPen(QPen(accent, 2.2, cap=Qt.PenCapStyle.RoundCap))
-            for i, rr in enumerate((5, 9)):
-                a = int(255 * (0.5 + 0.5 * math.sin(t * 5 - i)))
-                col = QColor(accent)
-                col.setAlpha(a)
-                p.setPen(QPen(col, 2.2, cap=Qt.PenCapStyle.RoundCap))
-                p.drawArc(QRectF(c.x() - rr, c.y() - rr, 2 * rr, 2 * rr), -45 * 16, 90 * 16)
-            p.setBrush(accent)
+            p.setBrush(ACCENT)
+            p.drawEllipse(QPointF(cx, cy), r, r)
+            draw_icon(p, role, cx, cy, 26, ON_ACCENT)
+        else:
             p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QPointF(c.x() - 3, c.y()), 2.5, 2.5)
-        else:  # idle / error: a calm dot
-            p.setBrush(accent)
-            p.drawEllipse(c, 4.5, 4.5)
+            p.setBrush(BTN_HOVER if self._hover == name else BTN_FILL)
+            p.drawEllipse(QPointF(cx, cy), r, r)
+            draw_icon(p, role, cx, cy, 26, TEXT)
+        self._buttons.append((QRectF(cx - r, cy - r, 2 * r, 2 * r), name))
 
-    def paint_icon_button(self, p: QPainter, right: float, name: str, accent: QColor) -> float:
-        d = 34
-        rect = QRectF(right - d, 2 + (self.H - d) / 2, d, d)
-        active = (name == "mic" and self.state == "listening") or (name == "mute" and self.muted)
-        hot = name == "stop" and self.state in ("working", "listening", "transcribing", "speaking")
-        if active:
-            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 60))
-        elif hot:
-            p.setBrush(QColor(255, 107, 107, 46))
-        else:
-            p.setBrush(QColor(255, 255, 255, 22 if self._hover == name else 12))
+    def pill(self, p: QPainter, right: float, cy: float, label: str, name: str, style: str, w: float,
+             role: str = "") -> float:
+        h = self.BTN
+        r = QRectF(right - w, cy - h / 2, w, h)
+        fg = TEXT
+        hover = self._hover == name
         p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(rect)
-        c = rect.center()
-        col = accent if active else (RED if hot else FG)
-        if name == "mic":
-            icon_mic(p, c, 18, col)
-        elif name == "mute":
-            icon_speaker(p, c, 18, col if not self.muted else DIM, self.muted)
+        if style == "solid":
+            p.setBrush(SOLID)
+            fg = ON_SOLID
+        elif style == "accent":
+            p.setBrush(ACCENT.lighter(108) if hover else ACCENT)
+            fg = ON_ACCENT
+        elif style == "ghost":
+            p.setPen(QPen(QColor(255, 255, 255, 56), 1))
+            p.setBrush(BTN_FILL if hover else Qt.BrushStyle.NoBrush)
+            r = r.adjusted(.5, .5, -.5, -.5)
+        elif style == "off":
+            p.setBrush(BTN_OFF)
+            fg = TEXT_OFF
         else:
-            icon_stop(p, c, 18, col)
-        self._buttons.append((rect, name))
-        return right - d - 6
-
-    def paint_text_button(self, p: QPainter, right: float, label: str, name: str, accent: QColor, filled: bool) -> float:
-        p.setFont(_font(13, QFont.Weight.DemiBold))
-        w = QFontMetrics(p.font()).horizontalAdvance(label) + 28
-        rect = QRectF(right - w, 2 + (self.H - 32) / 2, w, 32)
-        p.setPen(Qt.PenStyle.NoPen if filled else QPen(QColor(255, 255, 255, 60), 1))
-        p.setBrush(accent if filled else QColor(255, 255, 255, 10))
-        p.drawRoundedRect(rect, 16, 16)
-        p.setPen(QColor(25, 20, 10) if filled else FG)
-        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
-        self._buttons.append((rect, name))
-        return right - w
+            p.setBrush(BTN_HOVER if hover else BTN_FILL)
+        p.drawRoundedRect(r, h / 2, h / 2)
+        f = _font(16, QFont.Weight.DemiBold)
+        tw = QFontMetricsF(f).horizontalAdvance(label)
+        p.setFont(f)
+        p.setPen(fg)
+        total = tw + (28 if role else 0)
+        sx = r.left() + (r.width() - total) / 2
+        if role:
+            draw_icon(p, role, sx + 10, cy, 20, fg)
+            sx += 28
+        fm = QFontMetricsF(f)
+        p.drawText(QPointF(sx, cy + fm.capHeight() / 2), label)
+        if style != "off":
+            self._buttons.append((r, name))
+        return r.left()
 
     # ------------------------------------------------------------ input
     def hit(self, pos) -> str:
@@ -304,6 +341,11 @@ class TopBar(QWidget):
             self._hover = h
             self.update()
 
+    def leaveEvent(self, _):
+        if self._hover:
+            self._hover = ""
+            self.update()
+
     def mouseReleaseEvent(self, e):
         name = self.hit(e.position())
         if name:
@@ -313,9 +355,11 @@ class TopBar(QWidget):
 
 
 # ---------------------------------------------------------- agent cursor
-TRAIL_S = 0.45          # how long a trail point lives while moving
-FADE_S = 0.6            # trail fade after the cursor stops (ease-out)
-RIPPLE_S = 0.55
+TRAIL_S = 0.24          # the trail is the path of the last 0.24 s
+FADE_S = 0.24           # after a stop the whole trail fades out (ease-out)
+RIPPLE_S = 0.45
+CURSOR_PX = 44          # the user's own pointer is 24 px
+CURSOR_HOTSPOT = {"phosphor": (34 / 256, 34 / 256)}   # arrow tip, as a fraction of the icon box
 
 
 class CursorModel:
@@ -362,7 +406,7 @@ class CursorModel:
         """Opacity of a trail point: ages while moving; after a stop the whole
         trail fades out with ease-out instead of disappearing at once."""
         age = (now - pt_t) / TRAIL_S
-        a = max(0.0, 1.0 - age)
+        a = 0.8 * max(0.0, 1.0 - age) ** 1.3
         if self.stopped_at is not None:
             k = min(1.0, (now - self.stopped_at) / FADE_S)
             a *= 1.0 - cp.ease_out(k)
@@ -370,79 +414,56 @@ class CursorModel:
 
 
 def paint_cursor(p: QPainter, m: CursorModel, now: float, label: str = "Waydive"):
+    """Agent cursor (design v3): flat accent glyph from the icon set with a
+    white outline, a tapering trail of the last 0.24 s, one ripple per click."""
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setOpacity(0.45 if m.paused else 1.0)  # the user has the mouse: Waydive steps back
-    # trail: a tapering ribbon of segments, newest the widest
-    pts = list(m.trail)
+    # trail: newest segment 8 px wide, tapering to 0 at the tail; no trail while paused
+    pts = list(m.trail) if not m.paused else []
     for i in range(1, len(pts)):
         x0, y0, _ = pts[i - 1]
         x1, y1, t1 = pts[i]
         a = m.trail_alpha(t1, now)
         if a <= 0.01:
             continue
-        frac = i / len(pts)
-        col = QColor(ACCENT)
-        col = QColor.fromRgbF(ACCENT.redF() * (1 - frac) + ACCENT_2.redF() * frac,
-                              ACCENT.greenF() * (1 - frac) + ACCENT_2.greenF() * frac,
-                              ACCENT.blueF() * (1 - frac) + ACCENT_2.blueF() * frac, a)
-        glow = QColor(col)
-        glow.setAlphaF(a * 0.22)
-        p.setPen(QPen(glow, 6 + 14 * frac * a, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        age = min(1.0, (now - t1) / TRAIL_S)
+        p.setPen(QPen(rgba(ACCENT, a), max(0.5, 8 * (1 - age)), Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
         p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
-        p.setPen(QPen(col, 2.5 + 5 * frac * a, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
-    # click ripples
+    # click ripple: one ring, 8 -> 30 px in 0.45 s, ease-out
     for x, y, t in m.ripples:
-        k = (now - t) / RIPPLE_S
-        for j, delay in enumerate((0.0, 0.18)):
-            kk = (k - delay) / (1 - delay)
-            if kk <= 0:
-                continue
-            e = cp.ease_out(min(1.0, kk))
-            col = QColor(ACCENT if j == 0 else ACCENT_2)
-            col.setAlphaF(max(0.0, 1 - e))
-            fill = QColor(col)
-            fill.setAlphaF(max(0.0, 0.18 * (1 - e)))
-            p.setPen(QPen(col, 4 * (1 - e) + 1))
-            p.setBrush(fill if j == 0 else Qt.BrushStyle.NoBrush)
-            p.drawEllipse(QPointF(x, y), 6 + 34 * e, 6 + 34 * e)
-        fl = max(0.0, 1 - k * 3)
-        if fl > 0:
-            col = QColor(255, 255, 255)
-            col.setAlphaF(0.7 * fl)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(col)
-            p.drawEllipse(QPointF(x, y), 7 * fl + 2, 7 * fl + 2)
+        k = min(1.0, (now - t) / RIPPLE_S)
+        e = cp.ease_out(k)
+        rr = 8 + 22 * e
+        p.setPen(QPen(rgba(ACCENT, 0.8 * (1 - k)), 2.5 - 1.5 * k))
+        p.setBrush(rgba(ACCENT, 0.16 * (1 - k)))
+        p.drawEllipse(QPointF(x, y), rr, rr)
     if not m.visible:
         return
     x, y = m.pos
-    # glow
-    g = QRadialGradient(QPointF(x + 6, y + 9), 26)
-    g.setColorAt(0, QColor(ACCENT.red(), ACCENT.green(), ACCENT.blue(), 110))
-    g.setColorAt(1, QColor(ACCENT.red(), ACCENT.green(), ACCENT.blue(), 0))
+    body = QColor("#8E9198") if m.paused else ACCENT
+    size = CURSOR_PX
+    hx, hy = CURSOR_HOTSPOT.get(ICON_SET, (0.13, 0.13))
+    left, top = x - hx * size, y - hy * size
+    dpr = max(1.0, (p.device().devicePixelRatioF() if p.device() else 1.0) * 2)
+    shadow = icon_image("cursor", size, QColor(0, 0, 0, 97), dpr)
+    white = icon_image("cursor", size, QColor(255, 255, 255), dpr)
+    fill = icon_image("cursor", size, body, dpr)
+    p.drawImage(QRectF(left, top + 3, size, size), shadow)
+    for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2), (-1.4, -1.4), (1.4, -1.4), (-1.4, 1.4), (1.4, 1.4)):
+        p.drawImage(QRectF(left + dx, top + dy, size, size), white)   # 2 px white outline
+    p.drawImage(QRectF(left, top, size, size), fill)
+    # name tag; hidden while it would cover a click target
+    if m.path is None and m.ripples:
+        return
+    text = "Paused" if m.paused else label
+    f = _font(13, QFont.Weight.DemiBold)
+    p.setFont(f)
+    w = QFontMetricsF(f).horizontalAdvance(text) + 22
+    tag = QRectF(x + 26, y + 36 - 13, w, 26)
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QBrush(g))
-    p.drawEllipse(QPointF(x + 6, y + 9), 26, 26)
-    # arrow, tip exactly on the click point
-    arrow = QPainterPath(QPointF(x, y))
-    for dx, dy in ((0, 22), (6, 16.5), (10, 25.5), (14, 23.5), (10, 15), (18, 15)):
-        arrow.lineTo(x + dx, y + dy)
-    arrow.closeSubpath()
-    grad = QLinearGradient(QPointF(x, y), QPointF(x + 16, y + 24))
-    grad.setColorAt(0, ACCENT)
-    grad.setColorAt(1, ACCENT_2)
-    p.setPen(QPen(QColor(255, 255, 255), 1.6, join=Qt.PenJoinStyle.RoundJoin))
-    p.setBrush(QBrush(grad))
-    p.drawPath(arrow)
-    # name tag
-    p.setFont(_font(11, QFont.Weight.DemiBold))
-    w = QFontMetrics(p.font()).horizontalAdvance(label) + 16
-    tag = QRectF(x + 18, y + 22, w, 20)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QBrush(grad))
-    p.drawRoundedRect(tag, 10, 10)
-    p.setPen(QColor(255, 255, 255))
-    p.drawText(tag, Qt.AlignmentFlag.AlignCenter, label)
+    p.setBrush(QColor("#3A3C42") if m.paused else ACCENT)
+    p.drawRoundedRect(tag, 13, 13)
+    p.setPen(QColor(255, 255, 255) if m.paused else ON_ACCENT)
+    p.drawText(tag, Qt.AlignmentFlag.AlignCenter, text)
 
 
 class CursorDriver(QObject):
