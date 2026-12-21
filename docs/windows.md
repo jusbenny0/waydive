@@ -53,10 +53,11 @@ command line is ever built from model output.
    (MSVC) toolchain needs the free "Build Tools for Visual Studio" with the
    C++ workload; without them choose the GNU toolchain:
    `rustup default stable-x86_64-pc-windows-gnu`.
-2. Build, in PowerShell:
+2. Build, in PowerShell. The Windows code is only on the branch `windows`
+   (not in `main` yet), hence `-b windows`:
 
    ```powershell
-   git clone https://github.com/jusbenny0/waydive
+   git clone -b windows https://github.com/jusbenny0/waydive
    cd waydive\rust
    cargo build --release            # -> target\release\waydive.exe
    .\target\release\waydive.exe apps notepad
@@ -91,6 +92,34 @@ and waydive as a normal user.
 | 7 | `type_text` into PowerShell | the confirmation box opens with No as default; No and the 60 s timeout both refuse |
 | 8 | `screenshot` + `click_in_screenshot` | the point maps onto the right pixel |
 | 9 | an app started as administrator | waydive cannot control it (UIPI); it should fail visibly, not click elsewhere |
+
+### The same as a script
+
+`scripts\windows-check.ps1` goes through rows 1–8 as far as a script can
+(row 9 needs an app started as administrator and stays manual). From the
+`waydive` folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows-check.ps1
+# -SkipBuild: use the existing waydive.exe; -SkipTimeout: skip the 60 s wait in row 7
+```
+
+- It asks for `ano`, then waits until the mouse has not moved for 15 s.
+  Do not touch the mouse or keyboard while it runs, except in row 7: the
+  first confirmation box gets **No** (Ne), the second one is left alone
+  until it times out (60 s).
+- It opens only its own windows: Explorer in a test folder, Notepad with a
+  test file (nothing is saved), one PowerShell window; it closes them at
+  the end.
+- Results go to `C:\waydive-vysledky\<time>\`: `summary.txt` (one line per
+  row, plus Windows version, display scaling and commit), the outputs of
+  every call with its time in ms, and the screenshots. The folder can be
+  read from Linux on the same disk.
+- Row 3 runs with `WAYDIVE_DRY_RUN=1` (nothing is changed); rows 4–8 act.
+
+Written on Linux and not run yet: Windows PowerShell 5.1 syntax, checked
+only by reading. If the script itself fails, `summary.txt` ends with
+`stopped: ERROR` and the message.
 
 ## Known limits (expected, not verified)
 
