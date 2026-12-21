@@ -157,8 +157,9 @@ základních nástrojů má i nástroje na úrovni úkolu: `list_apps` (otevřen
 nainstalované aplikace, uživatelské složky), `open_path` (bere i „Stažené“,
 „Downloads“, „~/x“), `wait_for`, `find` a `click_text` (podle viditelného
 popisku, bez ohledu na velikost písmen a diakritiku) a `guide` (postupy a
-zkratky pro Dolphin, Kate, Nastavení, Konsole, Okular, souborové dialogy a
-prohlížeče). Prompt MCP `do` (v Claude Code `/mcp__waydive__do <úkol>`) zabalí
+zkratky pro Dolphin, Kate, Nastavení, Konsole, Okular, souborové dialogy,
+aplikace v liště a prohlížeče). `launch_app` u aplikace, která běží jen jako
+ikona v liště, vrátí její okno přes D-Bus. Prompt MCP `do` (v Claude Code `/mcp__waydive__do <úkol>`) zabalí
 jednu větu do tohoto postupu. Samotné načtení serveru na plochu nesahá;
 přístupnost se zapne při prvním nástroji a po skončení serveru se vrátí.
 
@@ -201,7 +202,7 @@ run | bench | apps`) se stejnými bezpečnostními pravidly a 10 základními
 nástroji MCP jako verze v Pythonu. Navíc má nástroje na úrovni úkolu popsané
 výše, vidí vyskakovací menu a odmítne kliknout, když myší hýbe někdo jiný.
 
-* Ověřeno: 78 jednotkových testů (bez plochy); živě na jednom počítači čtení
+* Ověřeno: 79 jednotkových testů (bez plochy); živě na jednom počítači čtení
   AT-SPI dalo v Dolphinu totéž co Python a kurzor přes uinput trefil cíle na
   ±1 px; binárka odpoví na handshake MCP a projde nanečisto `run` i `bench`.
 * Živě zatím neověřeno: akce přes controller, `waydive mcp` se skutečným

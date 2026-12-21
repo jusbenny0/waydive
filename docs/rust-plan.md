@@ -1,7 +1,7 @@
 # Rust rewrite: plan
 
-Status 21. 12. 2026: parts 1–6 and 8 written, part 7 deferred, 78 unit tests
-(core 47, desktop 13, binary 18), no desktop needed for any of them.
+Status 21. 12. 2026: parts 1–6 and 8 written, part 7 deferred, 79 unit tests
+(core 47, desktop 14, binary 18), no desktop needed for any of them.
 Checked live earlier the same day (before live testing was paused): the
 AT-SPI reader gives output identical to Python on Dolphin (36 elements,
 48–64 ms vs 55–82 ms), the closed-loop uinput pointer reaches ±1 px in
@@ -80,7 +80,8 @@ rust/
    no user-visible gain today.
 8. **"Just say it"** – task-level MCP tools on top of observe/act:
    `list_apps`, `find`, `click_text`, `wait_for`, `guide`, user-folder names
-   in `open_path`, MCP prompt `do`, longer server instructions (in the style
+   in `open_path`, `launch_app` that shows a running tray-only app over D-Bus
+   (`org.freedesktop.Application.Activate`), MCP prompt `do`, longer server instructions (in the style
    of the Blender MCP server). Pure logic in `waydive-core/src/find.rs`.
 
 Kept on purpose: window geometry and pointer position still come from

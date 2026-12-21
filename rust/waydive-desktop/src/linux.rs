@@ -205,6 +205,10 @@ impl Platform for LinuxPlatform {
     }
 
     fn launch(&mut self, desktop_id: &str) -> PResult<()> {
+        // already running (maybe only as a tray icon): show its window
+        if crate::apps::dbus_activate(&mut crate::kwin::system_runner(), desktop_id).unwrap_or(false) {
+            return Ok(());
+        }
         spawn_detached(&["kstart", "--application", desktop_id])
     }
 

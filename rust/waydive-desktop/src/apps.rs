@@ -5,6 +5,23 @@ use std::path::PathBuf;
 use waydive_core::controller::WindowInfo;
 use waydive_core::find::{parse_desktop, parse_user_dirs, App};
 
+/// D-Bus object path of an application id (`org.kde.dolphin` -> `/org/kde/dolphin`).
+pub fn app_object_path(id: &str) -> String {
+    format!("/{}", id.replace('.', "/").replace('-', "_"))
+}
+
+/// If the app already runs and owns its D-Bus name, ask it to show itself
+/// (`org.freedesktop.Application.Activate`, what a click on its tray icon
+/// does). `Ok(false)`: not running or no such interface, start it normally.
+pub fn dbus_activate(run: &mut crate::kwin::Runner, id: &str) -> Result<bool, String> {
+    let owned = run(&["busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", id])?;
+    if owned.trim() != "b true" {
+        return Ok(false);
+    }
+    let path = app_object_path(id);
+    Ok(run(&["busctl", "--user", "call", id, &path, "org.freedesktop.Application", "Activate", "a{sv}", "0"]).is_ok())
+}
+
 /// Windows worth listing to a model: titled, not the shell itself.
 pub fn is_app_window(w: &WindowInfo) -> bool {
     let c = w.wm_class.to_lowercase();
@@ -74,6 +91,27 @@ pub fn user_dirs() -> Vec<(String, String)> {
 mod tests {
     use super::*;
     use waydive_core::geometry::Rect;
+
+    #[test]
+    fn running_apps_are_activated_over_dbus() {
+        use std::sync::{Arc, Mutex};
+        assert_eq!(app_object_path("com.rtosta.zapzap"), "/com/rtosta/zapzap");
+        assert_eq!(app_object_path("org.kde.kate-x"), "/org/kde/kate_x");
+        for (owner, activate_ok, want) in [("b true", true, true), ("b false", true, false), ("b true", false, false)] {
+            let log = Arc::new(Mutex::new(Vec::<String>::new()));
+            let l = log.clone();
+            let mut run: crate::kwin::Runner = Box::new(move |cmd: &[&str]| {
+                l.lock().unwrap().push(cmd.join(" "));
+                if cmd.contains(&"NameHasOwner") { Ok(owner.into()) } else if activate_ok { Ok(String::new()) } else { Err("no interface".into()) }
+            });
+            assert_eq!(dbus_activate(&mut run, "com.rtosta.zapzap").unwrap(), want);
+            let calls = log.lock().unwrap().clone();
+            assert_eq!(calls.len(), if owner == "b true" { 2 } else { 1 });
+            if calls.len() == 2 {
+                assert_eq!(calls[1], "busctl --user call com.rtosta.zapzap /com/rtosta/zapzap org.freedesktop.Application Activate a{sv} 0");
+            }
+        }
+    }
 
     #[test]
     fn panels_and_untitled_windows_are_hidden() {

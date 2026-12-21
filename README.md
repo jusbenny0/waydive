@@ -162,7 +162,8 @@ low-level tools it has task-level ones: `list_apps` (open windows, installed
 apps, user folders), `open_path` (accepts "Stažené", "Downloads", "~/x"),
 `wait_for`, `find` and `click_text` (by visible label, case and diacritics
 ignored) and `guide` (recipes and shortcuts for Dolphin, Kate, System
-Settings, Konsole, Okular, file dialogs, browsers). The MCP prompt `do`
+Settings, Konsole, Okular, file dialogs, tray apps, browsers). `launch_app` on an
+app that already runs only as a tray icon brings its window back over D-Bus. The MCP prompt `do`
 (`/mcp__waydive__do <task>` in Claude Code) wraps one sentence into that
 procedure. Loading the server does nothing to the desktop; AT-SPI is switched
 on at the first tool call and back off when the server ends.
@@ -206,7 +207,7 @@ bench | apps`) with the same safety rules and the 10 low-level MCP tools of the
 Python version, plus the task-level tools above, popup menus in the tree and a
 pointer that refuses to click when someone else moves the mouse.
 
-* Checked: 78 unit tests (no desktop needed); live on one machine the AT-SPI
+* Checked: 79 unit tests (no desktop needed); live on one machine the AT-SPI
   reader matched Python on Dolphin and the uinput pointer reached targets
   within ±1 px; the release binary answers the MCP handshake and the dry runs
   of `run` and `bench`.

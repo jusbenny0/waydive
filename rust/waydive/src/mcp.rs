@@ -25,7 +25,8 @@ How to do a task from one sentence:
 1. list_apps (optionally with a query) shows open windows and installed apps.
    Reuse an open window with focus_window; otherwise open_path for a folder or
    file (user folders by name: \"Stažené\", \"Downloads\", \"Dokumenty\") or
-   launch_app with the app id.
+   launch_app with the app id (for an app that runs only as a tray icon,
+   e.g. a chat client, launch_app brings its window back).
 2. wait_for a word you expect (window title or a label) after opening.
 3. Act by visible label: click_text, find; or by id from observe. Every action
    returns the new tree, so check it before the next step. Keyboard shortcuts
@@ -82,6 +83,13 @@ Find ctrl+f, go to page ctrl+g, zoom ctrl+plus/ctrl+minus, next page space."),
 File dialogs (Open/Save): the file name field is focused when the dialog opens.
 type_text a full path (folders end with /) and submit=true; several files can be
 given as \"a.pdf\" \"b.pdf\" after entering their folder. Escape cancels."),
+    ("tray", "\
+Apps in the system tray (chat clients, sync tools): the tray is part of the panel,
+not of the active window, so observe does not list it. launch_app('<app id>') asks a
+running app over D-Bus to show its window (org.freedesktop.Application.Activate), the
+same as a double click on its tray icon; list_apps shows the id. If the app does not
+support that, the window stays hidden: then tell the user, do not click around the
+panel blindly."),
     ("browser", "\
 Browsers (Brave, Firefox, Chrome): if a browser tool (e.g. Claude in Chrome) is
 available, use it for web pages. Waydive is for the browser's native parts:
@@ -98,6 +106,7 @@ pub fn guide(app: &str) -> String {
         x if x.contains("konsole") || x.contains("terminal") => "konsole",
         x if x.contains("okular") || x.contains("pdf") => "okular",
         x if x.contains("dialog") || x.contains("open") || x.contains("save") || x.contains("ulozit") || x.contains("otevrit") => "dialog",
+        x if x.contains("tray") || x.contains("lista") || x.contains("liste") || x.contains("listy") || x.contains("zapzap") || x.contains("chat") => "tray",
         x if x.contains("brave") || x.contains("firefox") || x.contains("chrom") || x.contains("prohlizec") || x.contains("browser") => "browser",
         _ => {
             let names: Vec<&str> = GUIDES.iter().map(|g| g.0).collect();
@@ -158,7 +167,7 @@ pub fn tool_list() -> Value {
             "button": {"type": "string", "default": "left"}, "double": {"type": "boolean", "default": false}}), &["text"])},
         {"name": "wait_for", "description": "Wait until text appears in the active window (title or an element), e.g. after open_path or launch_app. gone=true waits until it disappears.",
          "inputSchema": schema(json!({"text": {"type": "string"}, "timeout_s": {"type": "number", "default": 10}, "gone": {"type": "boolean", "default": false}}), &["text"])},
-        {"name": "guide", "description": "Recipes and shortcuts for an app: dolphin, kate, systemsettings, konsole, okular, dialog, browser, general.",
+        {"name": "guide", "description": "Recipes and shortcuts for an app: dolphin, kate, systemsettings, konsole, okular, dialog, tray, browser, general.",
          "inputSchema": schema(json!({"app": {"type": "string", "default": "general"}}), &[])},
     ])
 }
@@ -582,6 +591,7 @@ mod tests {
         assert!(!text(6).starts_with("NOT DONE") && r[6]["result"]["isError"] == false, "{}", r[6]);
         assert!(text(7).starts_with("Dolphin (file manager") && text(7).contains("General:"), "{}", text(7));
         assert!(text(8).starts_with("No recipe for 'minecraft'"), "{}", text(8));
+        assert!(guide("ikony v liště").starts_with("Apps in the system tray"));
         assert_eq!(r[9]["result"]["prompts"][0]["name"], "do");
         assert!(r[10]["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("otevři Stažené"));
         assert_eq!(r[11]["error"]["code"], -32602);
