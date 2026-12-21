@@ -19,7 +19,7 @@ claude-haiku-5-5, the user's own Claude login, only the waydive tools
 tells the bar (WAYDIVE_PRESENCE_SOCK): its cursor flies there first, and
 while the user moves the mouse or types, the action waits (Cancel/Continue).
 Answers are spoken with piper (local); the speaker button mutes.
-Env: WAYDIVE_BIN, WAYDIVE_STT_MODEL (large-v3-turbo), WAYDIVE_STT_DEVICE
+Env: WAYDIVE_BIN, WAYDIVE_STT_MODEL (base.en; large-v3-turbo for more accuracy), WAYDIVE_STT_DEVICE
 (cpu), WAYDIVE_VOICE_MODEL, WAYDIVE_DRY_RUN=1 (tools see but change nothing),
 WAYDIVE_CURSOR=off (no cursor animation, no waiting), WAYDIVE_VOICE_MUTE=1.
 """
@@ -53,7 +53,8 @@ APP_ID = "waydive-voice"
 SOCKET = f"waydive-voice-{os.getuid()}"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "waydive-voice"
 WAYDIVE_BIN = os.environ.get("WAYDIVE_BIN") or str(ROOT / "rust/target/release/waydive")
-STT_MODEL = os.environ.get("WAYDIVE_STT_MODEL", "large-v3-turbo")
+# base.en: 0.44 s for 5.5 s of speech, ~145 MB; large-v3-turbo (3.5 s, ~2 GB) stays optional
+STT_MODEL = os.environ.get("WAYDIVE_STT_MODEL", "base.en")
 STT_DEVICE = os.environ.get("WAYDIVE_STT_DEVICE", "cpu")
 # English; empty = detect the language (measured 21. 12.: ~3 s slower per command)
 STT_LANG = os.environ.get("WAYDIVE_STT_LANG", "en") or None
