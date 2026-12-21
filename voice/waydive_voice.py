@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit, QPlai
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import voice_core as vc  # noqa: E402
 
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 ROOT = Path(__file__).resolve().parent.parent
 APP_ID = "waydive-voice"
 SOCKET = f"waydive-voice-{os.getuid()}"
@@ -49,6 +50,11 @@ RESUME_WITHIN_S = 300      # a new command within 5 min continues the conversati
 UNLOAD_AFTER_S = 600       # free the speech model's ~2 GB RAM after 10 idle minutes
 
 
+def claude_bin() -> str:
+    """From a KDE shortcut PATH may lack ~/.local/bin."""
+    return shutil.which("claude") or next((str(p) for p in (Path.home() / ".local/bin/claude",) if p.exists()), "claude")
+
+
 def log_file(line: str) -> None:
     STATE.mkdir(parents=True, exist_ok=True)
     with open(STATE / "log.txt", "a", encoding="utf-8") as f:
@@ -58,17 +64,15 @@ def log_file(line: str) -> None:
 # ------------------------------------------------------------------ windows
 def active_window() -> tuple[str, str]:
     """(KWin window id, class) of the active window, via kdotool."""
+    # two calls: chained, kdotool prints only the class (checked 21. 12.)
     try:
-        r = subprocess.run(["kdotool", "getactivewindow", "getwindowclassname"],
-                           capture_output=True, text=True, timeout=2)
-        lines = r.stdout.split()
-        if r.returncode == 0 and len(lines) >= 2:
-            return lines[0], lines[1]
-        if r.returncode == 0 and lines:
-            return lines[0], ""
+        wid = subprocess.run(["kdotool", "getactivewindow"], capture_output=True, text=True, timeout=2).stdout.strip()
+        if not wid:
+            return "", ""
+        cls = subprocess.run(["kdotool", "getwindowclassname", wid], capture_output=True, text=True, timeout=2).stdout.strip()
+        return wid, cls
     except (OSError, subprocess.TimeoutExpired):
-        pass
-    return "", ""
+        return "", ""
 
 
 def activate(wid: str) -> None:
@@ -141,7 +145,7 @@ class Recorder(QObject):
 
 class Transcriber(QObject):
     """faster-whisper, loaded on first use and unloaded when idle."""
-    done = pyqtSignal(str, float)
+    done = pyqtSignal(str, float, int)
     failed = pyqtSignal(str)
     loading = pyqtSignal()
 
@@ -159,8 +163,11 @@ class Transcriber(QObject):
             if self.model is None:
                 from faster_whisper import WhisperModel
                 compute = "int8" if STT_DEVICE == "cpu" else "float16"
-                self.model = WhisperModel(STT_MODEL, device=STT_DEVICE, compute_type=compute,
-                                          cpu_threads=min(8, os.cpu_count() or 4))
+                kw = dict(device=STT_DEVICE, compute_type=compute, cpu_threads=min(8, os.cpu_count() or 4))
+                try:  # no network once the model is in the cache
+                    self.model = WhisperModel(STT_MODEL, local_files_only=True, **kw)
+                except Exception:
+                    self.model = WhisperModel(STT_MODEL, **kw)  # first run: download
             self.last_use = time.time()
 
     def unload_if_idle(self):
@@ -168,10 +175,10 @@ class Transcriber(QObject):
             if self.model is not None and time.time() - self.last_use > UNLOAD_AFTER_S:
                 self.model = None
 
-    def transcribe(self, audio):
-        threading.Thread(target=self._run, args=(audio,), daemon=True).start()
+    def transcribe(self, audio, gen: int = 0):
+        threading.Thread(target=self._run, args=(audio, gen), daemon=True).start()
 
-    def _run(self, audio):
+    def _run(self, audio, gen):
         try:
             if self.model is None:
                 self.loading.emit()
@@ -182,7 +189,7 @@ class Transcriber(QObject):
                                                    condition_on_previous_text=False)
                 text = " ".join(s.text.strip() for s in segs).strip()
                 self.last_use = time.time()
-            self.done.emit(text, time.time() - t)
+            self.done.emit(text, time.time() - t, gen)
         except Exception as e:  # report, do not crash the window
             self.failed.emit(f"{type(e).__name__}: {e}")
 
@@ -246,6 +253,9 @@ class VoiceWindow(QWidget):
         self.session: str | None = None
         self.last_done = 0.0
         self.listening = False
+        self.transcribing = False
+        self.gen = 0                    # bumped by Stop: late results of an old run are dropped
+        self.stopped = False
         self.saw_auth_problem = False
         self.last_foreign = ""          # KWin id of the last window that was not ours
         self.t0 = 0.0
@@ -261,7 +271,7 @@ class VoiceWindow(QWidget):
         problems = []
         if not Path(WAYDIVE_BIN).exists():
             problems.append(f"chybí {WAYDIVE_BIN} (cargo build --release v rust/)")
-        if not shutil.which("claude"):
+        if not Path(claude_bin()).exists() and not shutil.which("claude"):
             problems.append("chybí příkaz claude (Claude Code CLI)")
         for p in problems:
             self.add("error", p)
@@ -324,13 +334,19 @@ class VoiceWindow(QWidget):
         self.listening = False
         self.meter.setValue(0)
         if audio is None:
-            self.set_status("Nic jsem neslyšel")
+            if not self.status.text().startswith("Zastaveno"):
+                self.set_status("Nic jsem neslyšel")
             self.busy(False)
             return
         self.set_status("Přepisuji…")
-        self.stt.transcribe(audio)
+        self.transcribing = True
+        self.stt.transcribe(audio, self.gen)
 
-    def on_text(self, text: str, secs: float):
+    def on_text(self, text: str, secs: float, gen: int):
+        self.transcribing = False
+        if gen != self.gen:      # Stop was pressed while transcribing
+            self.busy(False)
+            return
         if not text:
             self.fail("Přepis je prázdný.")
             return
@@ -360,13 +376,15 @@ class VoiceWindow(QWidget):
         p.readyReadStandardOutput.connect(self.on_stdout)
         p.readyReadStandardError.connect(lambda: log_file("stderr: " + bytes(p.readAllStandardError()).decode(errors="replace").strip()))
         p.finished.connect(self.on_finished)
+        p.errorOccurred.connect(self.on_proc_error)
         self.proc = p
         self.out_buf = b""
         self.saw_auth_problem = False
+        self.stopped = False
         self.t0 = time.time()
         self.busy(True)
         self.set_status("Pracuji…" + (" (navazuji)" if resume else ""))
-        p.start(shutil.which("claude") or "claude", vc.claude_args(text, str(self.mcp_file), resume))
+        p.start(claude_bin(), vc.claude_args(text, str(self.mcp_file), resume))
         p.closeWriteChannel()
 
     def on_stdout(self):
@@ -388,12 +406,20 @@ class VoiceWindow(QWidget):
                     self.set_status(line.text[:80])
                 self.add(line.kind, line.text)
 
+    def on_proc_error(self, err):
+        # FailedToStart gives no finished signal: without this the window stays busy
+        if err == QProcess.ProcessError.FailedToStart:
+            self.proc = None
+            self.fail(f"claude nejde spustit ({claude_bin()}): je Claude Code CLI nainstalované?")
+
     def on_finished(self, code, _status):
         self.proc = None
         self.last_done = time.time()
         if self.saw_auth_problem:
             self.add("error", vc.AUTH_HINT)
             self.session = None
+        elif self.stopped:
+            self.session = None  # after Stop the next command starts afresh
         elif code not in (0, None):
             self.add("error", f"claude skončil s kódem {code} (podrobnosti v {STATE / 'log.txt'})")
         if self.status.text().startswith("Pracuji"):
@@ -402,9 +428,15 @@ class VoiceWindow(QWidget):
 
     # -------------------------------------------------------------- stop
     def stop_all(self):
+        self.gen += 1
         if self.listening:
             self.rec.cancel()
+        if self.transcribing:
+            self.transcribing = False
+            self.add("error", "Zastaveno.")
+            self.busy(False)
         if self.proc is not None:
+            self.stopped = True
             self.add("error", "Zastaveno.")
             self.proc.terminate()
             QTimer.singleShot(2000, lambda p=self.proc: p and p.state() != QProcess.ProcessState.NotRunning and p.kill())
@@ -412,7 +444,7 @@ class VoiceWindow(QWidget):
 
     def toggle(self):
         """KDE shortcut: listen; while listening finish now; while working stop."""
-        if self.proc is not None:
+        if self.proc is not None or self.transcribing:
             self.stop_all()
         elif self.listening:
             self.rec.stop()

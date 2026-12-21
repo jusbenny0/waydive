@@ -46,8 +46,17 @@ saved or sent; the transcript and what the tools read go to Claude.
   run) 1.9 s, tool call and result shown in the log.
 * Empty or silent audio reports "Přepis je prázdný"; 12 unit tests
   (`python3 -m unittest voice/test_voice_core.py`).
-* Not checked yet: the microphone path live, the window on the real desktop,
-  giving the focus back, the shortcut, Stop during a running task.
+* Microphone path with a fake `pw-record` (silence, a tone, silence, raw
+  s16 in real time): the endpointer ended the recording and the audio reached
+  the transcriber (a tone gives an empty transcript, as it should).
+* Stop during a running tool call (stub MCP server whose tool sleeps 60 s):
+  `claude` and the MCP server end, the window is ready again; Stop while
+  transcribing drops the transcript instead of acting on it.
+* Not checked yet: a real microphone and Czech accuracy live, the window on
+  the real desktop (theme, always on top), giving the focus back, `install.sh`
+  and the shortcut.
+* All waydive tools are allowed without a step between transcript and action
+  (waydive still asks for risky ones); a misheard sentence runs as heard.
 
 ## Options (researched 20. 12. 2026)
 
