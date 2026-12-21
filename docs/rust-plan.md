@@ -1,7 +1,7 @@
 # Rust rewrite: plan
 
-Status 20. 12. 2026: parts 1–6 written, 70 unit tests
-(core 41, desktop 12, binary 17), no desktop needed for any of them.
+Status 21. 12. 2026: parts 1–6 and 8 written, part 7 deferred, 78 unit tests
+(core 47, desktop 13, binary 18), no desktop needed for any of them.
 Checked live earlier the same day (before live testing was paused): the
 AT-SPI reader gives output identical to Python on Dolphin (36 elements,
 48–64 ms vs 55–82 ms), the closed-loop uinput pointer reaches ±1 px in

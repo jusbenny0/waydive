@@ -5,13 +5,17 @@ the owner's OK, in one go, on the laptop screen (eDP-1, 0,0 2048×1280). Unit te
 (`cd rust && cargo test`) need no desktop and run any time.
 
 ```bash
-scripts/live-tests.sh --live                  # parity popup a11y pointer paste bench
+PYTHON=<venv-with-gi>/bin/python scripts/live-tests.sh --live   # parity popup a11y pointer paste bench say
 scripts/live-tests.sh --live confirm model    # needs a human click / Ollama
 ```
 
-Without `--live` the script refuses to start. It asks "ano" once more, builds
-the release binary, restores the accessibility switch on exit and writes
-everything to `live-results/<time>/` (`summary.txt` first).
+Without `--live` the script refuses to start. It asks "ano" once more
+(`WAYDIVE_YES=1` skips the question), then checks that nobody is using the
+computer (the pointer must not move for 15 s, otherwise it stops), builds the
+release binary, restores the accessibility switch on exit and writes
+everything to `live-results/<time>/` (`summary.txt` first). It closes only
+windows it opened itself. `PYTHON` is only needed for the parity section (a
+Python with `gi`, e.g. the venv of the Python version).
 
 Before: move the mouse to the laptop screen, close nothing of yours in the
 sandbox `~/waydive-bench` (it is recreated), do not touch mouse or keyboard
@@ -29,9 +33,10 @@ while it runs (about 2 minutes without `model`).
 | 6 | bench | All 5 scripted sandbox tasks (`waydive bench tasks --decider scripted --live`) | 5/5 ✓; compare times with `docs/benchmark.md` (Python) |
 | 7 | confirm | `type_text` into Konsole opens the zenity dialog; human clicks Deny | `NOT DONE: denied by user`, nothing typed. Optionally rerun and wait 60 s: timeout must also deny |
 | 8 | model | `bench synthetic` and two tasks with the local model (only if Ollama runs) | numbers comparable with Python in `docs/local-models.md` |
-| 9 | MCP in Claude Code | manual: `claude mcp add waydive-rs -- <path-to-waydive>/rust/target/release/waydive mcp`, new session, ask it to observe and click something harmless in Dolphin | tools listed, observe text same as Python server, click works, a11y off again after the session |
+| 9 | MCP in Claude Code | manual: `claude mcp add --scope user waydive -- <path-to-waydive>/rust/target/release/waydive mcp`, new session, one Czech sentence, e.g. „Otevři v Dolphinu složku ~/waydive-bench/dokumenty a řekni mi, jaké soubory v ní jsou.“ | 15 tools listed, Claude uses list_apps/open_path/wait_for/find on its own, answer names `poznamka.txt`, a11y off again after the session |
 | 10 | hand on the mouse | manual: ask the MCP client to click a Dolphin button and move the mouse during the move | the click is refused (`pointer was moved by someone else`), nothing clicked elsewhere |
 | 11 | libei | deferred, see [libei.md](libei.md) | – |
+| 12 | say | `list_apps`, `open_path` (new window if a Dolphin was already open), `wait_for`, `find`, `click_text`, `guide` in the sandbox | app listed, `found 'dokumenty'`, `poznamka.txt` found and clicked, no `NOT DONE` |
 
 ## After the run
 - Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.

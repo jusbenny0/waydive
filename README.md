@@ -194,17 +194,19 @@ ollama pull qwen3-vl:4b-instruct-q4_K_M    # not plain qwen3-vl:4b (slow "thinki
 * Hidden tab pages can still report as showing, so lists may contain duplicates.
 * Pasted text lands in Klipper's clipboard history.
 * The accessibility switch is restored on normal exit and SIGTERM, not SIGKILL.
+  With several servers at once (one per Claude Code session) the last one to
+  switch it on turns it off; the others switch it on again at their next look.
 * Apps started before accessibility was switched on may need a restart.
 * Tested only on one machine (Arch, Plasma 6.8.4, two outputs at 1.25 scale).
 
 ## Rust version (preview)
 
 [`rust/`](rust/README.md) holds a rewrite as one binary (`waydive mcp | run |
-bench`) with the same 10 MCP tools, the same prompts and the same safety rules,
-plus popup menus in the tree and a pointer that refuses to click when someone
-else moves the mouse. The Python version stays the reference for now.
+bench | apps`) with the same safety rules and the 10 low-level MCP tools of the
+Python version, plus the task-level tools above, popup menus in the tree and a
+pointer that refuses to click when someone else moves the mouse.
 
-* Checked: 70 unit tests (no desktop needed); live on one machine the AT-SPI
+* Checked: 78 unit tests (no desktop needed); live on one machine the AT-SPI
   reader matched Python on Dolphin and the uinput pointer reached targets
   within ±1 px; the release binary answers the MCP handshake and the dry runs
   of `run` and `bench`.

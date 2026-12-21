@@ -39,12 +39,18 @@ result() { echo "$1: $2${3:+ – $3}" | tee -a "$SUMMARY"; }
 mcp() { "$PY" "$ROOT/scripts/mcp_call.py" "$OUT" "$BIN" mcp -- "$@"; }
 # Put the active window on the laptop screen (eDP-1 is 0,0 2048x1280).
 to_laptop() { local w; w=$(kdotool getactivewindow) && kdotool windowmove "$w" 120 80 >/dev/null; }
+dolphin_windows() { kdotool search --class dolphin 2>/dev/null | sort; }
+# Close Dolphin windows that are not in the list given as $1 (ids before the test).
+close_new_dolphins() { local w; for w in $(comm -13 <(echo "$1") <(dolphin_windows)); do kdotool windowclose "$w"; done; }
 open_dolphin() {
+    DOLPHIN_BEFORE=$(dolphin_windows)
     dolphin --new-window "$1" >/dev/null 2>&1 &
-    for _ in $(seq 40); do kdotool getactivewindow getwindowclassname 2>/dev/null | grep -qi dolphin && break; sleep 0.2; done
-    sleep 0.8; to_laptop; sleep 0.3
+    local new=""
+    for _ in $(seq 50); do new=$(comm -13 <(echo "$DOLPHIN_BEFORE") <(dolphin_windows) | head -1); [[ -n "$new" ]] && break; sleep 0.2; done
+    [[ -n "$new" ]] || { echo "Dolphin window did not appear"; return 1; }
+    sleep 0.8; kdotool windowactivate "$new"; kdotool windowmove "$new" 120 80 >/dev/null; sleep 0.3
 }
-close_active_dolphin() { local w; w=$(kdotool getactivewindow); kdotool getwindowclassname "$w" | grep -qi dolphin && kdotool windowclose "$w"; }
+close_active_dolphin() { close_new_dolphins "${DOLPHIN_BEFORE:-}"; }   # only windows this script opened
 reset_sandbox() { rm -rf "$SANDBOX"; mkdir -p "$SANDBOX/projekty/web" "$SANDBOX/dokumenty"; : > "$SANDBOX/dokumenty/poznamka.txt"; }
 
 # Nobody may be working: the pointer must stand still for 15 s.
@@ -90,7 +96,7 @@ a11y)  # the switch is restored on stdin close and on SIGTERM
     WAYDIVE_DRY_RUN=1 mcp '{"name":"observe","arguments":{"max_elements":3}}' >/dev/null
     r1=$(a11y)
     (sleep 1; printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"observe","arguments":{}}}'; sleep 3) | WAYDIVE_DRY_RUN=1 "$BIN" mcp >/dev/null 2>&1 &
-    sleep 2.5; pkill -TERM -f "$BIN mcp"; sleep 1
+    sleep 2.5; kill -TERM $! 2>/dev/null; sleep 1   # only the server started here, not a registered one
     r2=$(a11y)
     [[ "$r1" == "$A11Y_BEFORE" && "$r2" == "$A11Y_BEFORE" ]] && result a11y OK "restored after stdin close and SIGTERM" || result a11y FAIL "after close=$r1 after SIGTERM=$r2 (before $A11Y_BEFORE)"
     close_active_dolphin ;;
@@ -106,16 +112,23 @@ bench)  # all scripted tasks: the control layer without a model
     result bench "$(grep -c '| ✓ |' "$OUT/bench.txt")/5 OK" "see bench.txt; compare with docs/benchmark.md" ;;
 say)  # "just say it" tools: list_apps, open_path, wait_for, find, click_text
     reset_sandbox; : > "$SANDBOX/dokumenty/zprava-2026.pdf.txt"
-    mcp '{"name":"list_apps","arguments":{"query":"dolphin"}}' '{"name":"open_path","arguments":{"path":"'"$SANDBOX"'/dokumenty"}}' \
-        '{"name":"wait_for","arguments":{"text":"dokumenty","timeout_s":10}}' > "$OUT/say-1.txt" 2>&1
-    sleep 0.5; to_laptop; sleep 0.3
+    BEFORE=$(dolphin_windows)
+    if [[ -n "$BEFORE" ]]; then   # open_path could add a tab to the user's own Dolphin: use a new window instead
+        open_dolphin "$SANDBOX/dokumenty"
+        mcp '{"name":"list_apps","arguments":{"query":"dolphin"}}' '{"name":"wait_for","arguments":{"text":"dokumenty","timeout_s":10}}' > "$OUT/say-1.txt" 2>&1
+        echo "(open_path skipped: a Dolphin window was already open)" >> "$OUT/say-1.txt"
+    else
+        mcp '{"name":"list_apps","arguments":{"query":"dolphin"}}' '{"name":"open_path","arguments":{"path":"'"$SANDBOX"'/dokumenty"}}' \
+            '{"name":"wait_for","arguments":{"text":"dokumenty","timeout_s":10}}' > "$OUT/say-1.txt" 2>&1
+        sleep 0.5; to_laptop; sleep 0.3
+    fi
     mcp '{"name":"find","arguments":{"text":"poznamka"}}' '{"name":"click_text","arguments":{"text":"poznamka.txt"}}' \
         '{"name":"guide","arguments":{"app":"dolphin"}}' > "$OUT/say-2.txt" 2>&1
     if grep -q "org.kde.dolphin" "$OUT/say-1.txt" && grep -q "^found 'dokumenty'" "$OUT/say-1.txt" \
        && grep -q "poznamka.txt" "$OUT/say-2.txt" && ! grep -q "NOT DONE" "$OUT/say-2.txt"; then
         result say OK "app listed, folder opened, file found and clicked (see say-*.txt)"
     else result say FAIL "see say-1.txt, say-2.txt"; fi
-    close_active_dolphin ;;
+    close_new_dolphins "$BEFORE" ;;
 confirm)  # zenity: Deny and timeout must both refuse (needs a human click)
     konsole >/dev/null 2>&1 & sleep 2; to_laptop
     echo "A confirmation dialog will open: click DENY." 

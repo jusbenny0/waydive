@@ -39,6 +39,18 @@ impl A11ySwitch {
         Ok(Self { previous })
     }
 
+    /// Switch it back on if someone turned it off meanwhile (e.g. another
+    /// Waydive server that had enabled it and then exited); from then on this
+    /// process owns it and turns it off when it ends.
+    pub async fn ensure(&mut self) -> Result<()> {
+        if !atspi::connection::read_session_accessibility().await? {
+            atspi::connection::set_session_accessibility(true).await?;
+            self.previous = false;
+            ENABLED_BY_US.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
     pub async fn restore(self) -> Result<()> {
         if !self.previous {
             atspi::connection::set_session_accessibility(false).await?;

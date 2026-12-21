@@ -189,17 +189,19 @@ ollama pull qwen3-vl:4b-instruct-q4_K_M    # ne holé qwen3-vl:4b (pomalá „th
 * Skryté záložky se můžou hlásit jako viditelné, v seznamu pak bývají duplicity.
 * Vložený text zůstane v historii schránky Klipperu.
 * Přepínač přístupnosti se vrátí při běžném ukončení a SIGTERM, ne při SIGKILL.
+  Při více serverech naráz (jeden na každou session Claude Code) ho vypne ten,
+  který ho naposledy zapnul; ostatní ho při dalším pohledu zase zapnou.
 * Aplikace spuštěné před zapnutím přístupnosti může být potřeba restartovat.
 * Testováno jen na jednom počítači (Arch, Plasma 6.8.4, dva výstupy se škálou 1,25).
 
 ## Verze v Rustu (náhled)
 
 Ve složce [`rust/`](rust/README.md) je přepis do jedné binárky (`waydive mcp |
-run | bench`) se stejnými 10 nástroji MCP, stejnými prompty i bezpečnostními
-pravidly. Navíc vidí vyskakovací menu a odmítne kliknout, když myší hýbe někdo
-jiný. Referencí zatím zůstává verze v Pythonu.
+run | bench | apps`) se stejnými bezpečnostními pravidly a 10 základními
+nástroji MCP jako verze v Pythonu. Navíc má nástroje na úrovni úkolu popsané
+výše, vidí vyskakovací menu a odmítne kliknout, když myší hýbe někdo jiný.
 
-* Ověřeno: 70 jednotkových testů (bez plochy); živě na jednom počítači čtení
+* Ověřeno: 78 jednotkových testů (bez plochy); živě na jednom počítači čtení
   AT-SPI dalo v Dolphinu totéž co Python a kurzor přes uinput trefil cíle na
   ±1 px; binárka odpoví na handshake MCP a projde nanečisto `run` i `bench`.
 * Živě zatím neověřeno: akce přes controller, `waydive mcp` se skutečným

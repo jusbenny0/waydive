@@ -1,9 +1,9 @@
-# Waydive in Rust (work in progress)
+# Waydive in Rust
 
-One binary, `waydive`, replacing the Python package. Same tools, same safety
-rules. Status and plan: [../docs/rust-plan.md](../docs/rust-plan.md). Until
-the live tests in [../docs/live-tests.md](../docs/live-tests.md) pass, the
-Python version is the one to use.
+One binary, `waydive`, replacing the Python package: same safety rules, the
+same low-level tools and task-level tools on top. Status and plan:
+[../docs/rust-plan.md](../docs/rust-plan.md); what is checked live:
+[../docs/live-tests.md](../docs/live-tests.md).
 
 ## Build
 

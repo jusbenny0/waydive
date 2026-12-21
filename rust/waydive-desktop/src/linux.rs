@@ -121,6 +121,9 @@ impl Platform for LinuxPlatform {
         let limits = Limits { max_nodes, ..Default::default() };
         let (pid, title, class, frame) = (win.pid, win.title.clone(), win.wm_class.clone(), win.frame);
         self.reader()?;
+        if let Some(sw) = self.a11y.as_mut() {
+            self.rt.block_on(sw.ensure()).map_err(|e| e.to_string())?;
+        }
         let reader = self.reader.as_ref().unwrap();
         self.rt.block_on(reader.snapshot(pid, &title, &class, frame, &limits)).map_err(|e| e.to_string())
     }
