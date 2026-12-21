@@ -29,8 +29,9 @@ How to do a task from one sentence:
    e.g. a chat client, launch_app brings its window back).
 2. wait_for a word you expect (window title or a label) after opening.
 3. Act by visible label: click_text, find; or by id from observe. Every action
-   returns the new tree, so check it before the next step. Keyboard shortcuts
-   are often faster than menus (press_key).
+   returns the new tree, so check it before the next step. For a menu command
+   in a KDE app, app_actions + app_action is the most reliable way (no menu has
+   to be opened); keyboard shortcuts (press_key) are next.
 4. Finish by saying what is now on screen. Call guide(app) for recipes
    (Dolphin, Kate, System Settings, Konsole, Okular, file dialogs).
 
@@ -59,7 +60,9 @@ Dolphin (file manager, id org.kde.dolphin):
 - Only some files: ctrl+i opens the filter bar, type e.g. '.pdf'. Search in the
   folder tree: ctrl+f.
 - Select a file: click_text its name; open it: press_key enter (PDF opens in Okular).
-- Rename F2, hidden files alt+., new folder via menu Soubor/File > Vytvořit nový/Create New.
+- Rename F2, hidden files alt+. (or app_action 'show_hidden_files'), new folder:
+  app_action 'create_dir' opens the 'Create Folder' dialog (F10 did not work in tests).
+- Any menu command: app_actions('<word>') lists matching actions with their labels.
 - Delete moves to the trash; do it only when the user asked for it."),
     ("kate", "\
 Kate / KWrite (text editor, ids org.kde.kate, org.kde.kwrite):
@@ -167,6 +170,10 @@ pub fn tool_list() -> Value {
             "button": {"type": "string", "default": "left"}, "double": {"type": "boolean", "default": false}}), &["text"])},
         {"name": "wait_for", "description": "Wait until text appears in the active window (title or an element), e.g. after open_path or launch_app. gone=true waits until it disappears.",
          "inputSchema": schema(json!({"text": {"type": "string"}, "timeout_s": {"type": "number", "default": 10}, "gone": {"type": "boolean", "default": false}}), &["text"])},
+        {"name": "app_actions", "description": "Menu actions of the active window's app (KDE apps: every menu and toolbar command, also ones without a shortcut), filtered by id or label. Touches nothing.",
+         "inputSchema": schema(json!({"filter": {"type": "string", "default": ""}}), &[])},
+        {"name": "app_action", "description": "Run a menu action of the active window's app by its id from app_actions, e.g. 'create_dir' in Dolphin. No pointer, no open menu needed. Deleting/closing actions ask the human.",
+         "inputSchema": schema(json!({"name": {"type": "string"}}), &["name"])},
         {"name": "guide", "description": "Recipes and shortcuts for an app: dolphin, kate, systemsettings, konsole, okular, dialog, tray, browser, general.",
          "inputSchema": schema(json!({"app": {"type": "string", "default": "general"}}), &[])},
     ])
@@ -399,6 +406,27 @@ impl<P: Platform> Tools<P> {
                     std::thread::sleep(self.poll);
                 }
             }
+            "app_actions" => {
+                let f = arg_str(a, "filter", "").to_string();
+                let acts = self.desk()?.app_actions(&f)?;
+                let mut out = vec![format!("{} actions{}:", acts.len(), if f.is_empty() { String::new() } else { format!(" matching '{f}'") })];
+                out.extend(acts.iter().take(80).map(|x| {
+                    let mut l = format!("{}  '{}'", x.name, x.text);
+                    if !x.enabled { l += " (disabled)"; }
+                    if let Some(c) = x.checked { l += if c { " [on]" } else { " [off]" }; }
+                    l
+                }));
+                if acts.len() > 80 {
+                    out.push(format!("… {} more, pass a filter", acts.len() - 80));
+                }
+                Ok(vec![Content::Text(out.join("\n"))])
+            }
+            "app_action" => {
+                let n = need_str(a, "name")?.to_string();
+                let r = self.desk()?.app_action(&n);
+                std::thread::sleep(self.poll.min(std::time::Duration::from_millis(300)));
+                self.guarded(r, true)
+            }
             "guide" => Ok(vec![Content::Text(guide(arg_str(a, "app", "general")))]),
             other => Err(Error::Invalid(format!("unknown tool {other:?}"))),
         }
@@ -510,7 +538,7 @@ mod tests {
         assert_eq!(r[0]["result"]["protocolVersion"], "2025-06-18");
         let names: Vec<&str> = r[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["observe", "screenshot", "click_in_screenshot", "click", "type_text", "press_key", "scroll", "launch_app", "open_path", "focus_window",
-                           "list_apps", "find", "click_text", "wait_for", "guide"]);
+                           "list_apps", "find", "click_text", "wait_for", "app_actions", "app_action", "guide"]);
         assert!(r[0]["result"]["capabilities"]["prompts"].is_object());
         assert!(r[0]["result"]["instructions"].as_str().unwrap().contains("list_apps"));
         assert_eq!(r[3]["error"]["code"], -32601);
@@ -575,6 +603,8 @@ mod tests {
             call(7, "open_path", json!({"path": "Stažené"})),
             call(8, "guide", json!({"app": "Dolphinu"})),
             call(9, "guide", json!({"app": "minecraft"})),
+            call(13, "app_actions", json!({"filter": "hidden"})),
+            call(14, "app_action", json!({"name": "create_dir"})),
             json!({"jsonrpc": "2.0", "id": 10, "method": "prompts/list"}),
             json!({"jsonrpc": "2.0", "id": 11, "method": "prompts/get", "params": {"name": "do", "arguments": {"task": "otevři Stažené"}}}),
             json!({"jsonrpc": "2.0", "id": 12, "method": "prompts/get", "params": {"name": "nope"}}),
@@ -592,6 +622,9 @@ mod tests {
         assert!(text(7).starts_with("Dolphin (file manager") && text(7).contains("General:"), "{}", text(7));
         assert!(text(8).starts_with("No recipe for 'minecraft'"), "{}", text(8));
         assert!(guide("ikony v liště").starts_with("Apps in the system tray"));
+        assert!(text(9).contains("show_hidden_files  'Show Hidden Files' [off]") && text(9).starts_with("1 actions"), "{}", text(9));
+        assert!(text(10).starts_with("run menu action 'create_dir'"), "{}", text(10));
+        let r: Vec<Value> = r.into_iter().enumerate().filter(|(i, _)| *i != 9 && *i != 10).map(|(_, v)| v).collect();
         assert_eq!(r[9]["result"]["prompts"][0]["name"], "do");
         assert!(r[10]["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("otevři Stažené"));
         assert_eq!(r[11]["error"]["code"], -32602);

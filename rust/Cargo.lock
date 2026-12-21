@@ -1136,6 +1136,7 @@ dependencies = [
  "evdev",
  "image",
  "regex",
+ "serde_json",
  "signal-hook",
  "tokio",
  "waydive-core",

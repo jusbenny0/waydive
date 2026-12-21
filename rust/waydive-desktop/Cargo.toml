@@ -12,4 +12,5 @@ tokio = { version = "1", features = ["rt", "macros", "time"] }
 evdev = "0.13"
 signal-hook = "0.3"
 regex = "1"
+serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }

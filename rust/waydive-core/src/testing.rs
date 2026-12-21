@@ -98,6 +98,18 @@ impl Platform for Fake {
     fn find_windows(&mut self, p: &str, _: bool) -> PResult<Vec<String>> {
         Ok(if p == "dolphin" { vec!["w1".into()] } else { vec![] })
     }
+    fn app_actions(&mut self, _: &WindowInfo) -> PResult<Vec<crate::controller::AppAction>> {
+        use crate::controller::AppAction;
+        Ok(vec![
+            AppAction { name: "create_dir".into(), text: "Vytvořit složku".into(), enabled: true, checked: None },
+            AppAction { name: "show_hidden_files".into(), text: "Show Hidden Files".into(), enabled: true, checked: Some(false) },
+            AppAction { name: "move_to_trash".into(), text: "Move to Trash".into(), enabled: true, checked: None },
+        ])
+    }
+    fn trigger_app_action(&mut self, _: &WindowInfo, n: &str) -> PResult<()> {
+        self.log(format!("app_action {n}"));
+        Ok(())
+    }
     fn list_windows(&mut self) -> PResult<Vec<WindowInfo>> {
         Ok(vec![self.win.lock().unwrap().clone()])
     }

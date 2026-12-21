@@ -31,6 +31,18 @@ pub struct WindowInfo {
 
 pub type PResult<T> = Result<T, String>;
 
+/// A menu/toolbar action an app exports (KDE apps over D-Bus).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AppAction {
+    /// Stable id, e.g. `create_dir`.
+    pub name: String,
+    /// Label as in the menu, e.g. "Create Folder".
+    pub text: String,
+    pub enabled: bool,
+    /// For checkable actions (e.g. "Show Hidden Files"): checked or not.
+    pub checked: Option<bool>,
+}
+
 /// A screenshot as sent to a model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Capture {
@@ -60,6 +72,13 @@ pub trait Platform: Send {
     fn open(&mut self, path: &str) -> PResult<()>;
     fn find_windows(&mut self, pattern: &str, by_class: bool) -> PResult<Vec<String>>;
     fn activate(&mut self, wid: &str) -> PResult<()>;
+    /// Actions exported by the app of `win` (empty when it exports none).
+    fn app_actions(&mut self, _win: &WindowInfo) -> PResult<Vec<AppAction>> {
+        Err("this desktop has no app actions".into())
+    }
+    fn trigger_app_action(&mut self, _win: &WindowInfo, _name: &str) -> PResult<()> {
+        Err("this desktop has no app actions".into())
+    }
     /// Normal windows (no panels), for `list_apps`. Read only.
     fn list_windows(&mut self) -> PResult<Vec<WindowInfo>> {
         Ok(vec![])
@@ -158,6 +177,38 @@ impl<P: Platform> Controller<P> {
         st.last = Some(snap.clone());
         st.last_window = Some(win);
         Ok(snap)
+    }
+
+    /// Menu actions of the active window's app, optionally filtered by name
+    /// or label (case and diacritics ignored). Read only.
+    pub fn app_actions(&self, filter: &str) -> Result<Vec<AppAction>, Error> {
+        let mut st = self.blocking();
+        let win = st.platform.active_window()?;
+        let all = st.platform.app_actions(&win)?;
+        let f = crate::find::fold(filter);
+        Ok(all.into_iter().filter(|a| f.is_empty() || crate::find::fold(&a.name).contains(&f) || crate::find::fold(&a.text).contains(&f)).collect())
+    }
+
+    /// Trigger a menu action of the active window's app by its id.
+    pub fn app_action(&self, name: &str) -> Result<Outcome, Error> {
+        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || "._-".contains(c)) {
+            return Err(Error::Invalid("action id may only contain letters, digits, . _ -".into()));
+        }
+        let t0 = Instant::now();
+        let mut st = self.exclusive()?;
+        let win = st.platform.active_window()?;
+        st.last_window = Some(win.clone());
+        let desc = format!("run menu action {} in {}", q(name), q(&win.title));
+        let mut ctx = ActionContext::new("app_action", &desc);
+        ctx.window_title = win.title.clone();
+        ctx.window_class = win.wm_class.clone();
+        ctx.target_name = name.to_string();
+        self.guard(&ctx)?;
+        if let Some(o) = self.dry("app_action", t0, &desc, json!({"action": name})) {
+            return Ok(o);
+        }
+        st.platform.trigger_app_action(&win, name)?;
+        Ok(self.done("app_action", t0, desc, json!({"action": name})))
     }
 
     /// Open windows (read only, nothing is focused or moved).
@@ -702,6 +753,19 @@ mod tests {
         gate.1.notify_all();
         assert!(matches!(h.join().unwrap(), Err(Error::Denied(_))));
         assert!(fake.calls().is_empty());
+    }
+
+    #[test]
+    fn app_actions_list_trigger_and_ask_for_destructive_ones() {
+        let (d, f, _, asked) = make("org.kde.dolphin", false, false);
+        let found: Vec<String> = d.app_actions("slozk").unwrap().into_iter().map(|a| a.name).collect();
+        assert_eq!(found, ["create_dir"], "label match without diacritics");
+        assert_eq!(d.app_actions("").unwrap().len(), 3);
+        assert!(d.app_action("create_dir").is_ok());
+        assert!(matches!(d.app_action("move_to_trash"), Err(Error::Denied(_))));
+        assert!(matches!(d.app_action("bad id;rm"), Err(Error::Invalid(_))));
+        assert_eq!(f.calls(), ["app_action create_dir"]);
+        assert_eq!(*asked.lock().unwrap(), 1, "only the trash action asked");
     }
 
     #[test]

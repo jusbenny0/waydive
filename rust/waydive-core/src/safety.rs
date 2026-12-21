@@ -25,6 +25,10 @@ static PAYMENT_WORDS: LazyLock<Regex> = LazyLock::new(|| {
 static DANGEROUS_TEXT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\bsudo\b|\brm\s+-[a-z]*[rf]|\bmkfs|\bdd\s+if=|:\(\)\s*\{|\bchmod\s+777|curl[^|]*\|\s*(ba)?sh").unwrap()
 });
+/// Menu actions that destroy, close or leave something.
+static DESTRUCTIVE_ACTIONS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)delete|trash|remove|shred|erase|empty|quit|close|logout|log_out|shutdown|reboot|restart|unmount|format|discard|revert").unwrap()
+});
 static CARD_DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\d[ -]?){13,19}").unwrap());
 static SYSTEM_KEYS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)ctrl\+alt\+(del|delete|backspace)|alt\+sysrq").unwrap());
@@ -100,6 +104,9 @@ pub fn assess(ctx: &ActionContext) -> Verdict {
     if !ctx.key.is_empty() && SYSTEM_KEYS.is_match(&ctx.key) {
         r.push("system key combination");
     }
+    if ctx.kind == "app_action" && DESTRUCTIVE_ACTIONS.is_match(&ctx.target_name) {
+        r.push("menu action that deletes, closes or discards");
+    }
     if ctx.kind == "launch" && TERMINAL_CLASSES.is_match(&ctx.description) {
         r.push("launching a terminal");
     }
@@ -148,6 +155,9 @@ mod tests {
         assert!(assess(&ctx("type", |c| c.text = "4111 1111 1111 1111".into())).needs_confirmation);
         assert!(assess(&ctx("type", |c| c.text = "sudo rm -rf /".into())).needs_confirmation);
         assert!(assess(&ctx("key", |c| c.key = "ctrl+alt+delete".into())).needs_confirmation);
+        assert!(assess(&ctx("app_action", |c| c.target_name = "move_to_trash".into())).needs_confirmation);
+        assert!(assess(&ctx("app_action", |c| c.target_name = "file_quit".into())).needs_confirmation);
+        assert!(!assess(&ctx("app_action", |c| c.target_name = "create_dir".into())).needs_confirmation);
         assert!(!assess(&ctx("click", |c| {
             c.window_class = "org.kde.dolphin".into();
             c.window_title = "web — Dolphin".into();

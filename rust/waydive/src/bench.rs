@@ -287,12 +287,12 @@ pub fn tasks<P: Platform>() -> Vec<Task<P>> {
             check: |l| { let p = l.dir.join("dokumenty/pokus-123"); wait(|| p.is_dir(), Duration::from_secs(3)) },
             // F10 / Ctrl+Shift+N did not open the dialog in Python nor in Rust
             // (live 20. and 21. 12.); live-tests.sh dumps the app's toplevels after F10.
+            // The menu action over D-Bus; F10 as a fallback for non-KDE builds.
             scripted: |l| {
-                l.desk.key("f10").map_err(|e| e.to_string())?;
-                if !wait(|| active(l, "", "folder|složk"), Duration::from_secs(2)) {
-                    l.desk.key("ctrl+shift+n").map_err(|e| e.to_string())?;
-                    wait(|| active(l, "", "folder|složk"), Duration::from_secs(3));
+                if l.desk.app_action("create_dir").is_err() {
+                    l.desk.key("f10").map_err(|e| e.to_string())?;
                 }
+                wait(|| active(l, "", "folder|složk"), Duration::from_secs(4));
                 let id = first_editable(&l.desk.observe(400).map_err(|e| e.to_string())?)?;
                 // the dialog preselects the default name; paste replaces the selection
                 l.desk.type_text("pokus-123", Some(id), true, "paste").map(|_| ()).map_err(|e| e.to_string())
@@ -351,7 +351,9 @@ pub fn tasks<P: Platform>() -> Vec<Task<P>> {
             check: |l| wait(|| l.desk.observe(400).is_ok_and(|s| s.nodes.iter().any(|n| n.editable && n.text.to_lowercase().contains("mouse"))), Duration::from_secs(3)),
             scripted: |l| {
                 let id = first_editable(&l.desk.observe(400).map_err(|e| e.to_string())?)?;
-                l.desk.type_text("mouse", Some(id), false, "auto").map(|_| ()).map_err(|e| e.to_string())
+                // keys, not AT-SPI insert: the Qt Quick search field may accept an
+                // insert without showing it (live 21. 12.: typed, but not found)
+                l.desk.type_text("mouse", Some(id), false, "keys").map(|_| ()).map_err(|e| e.to_string())
             },
             requires: &["systemsettings"],
         },

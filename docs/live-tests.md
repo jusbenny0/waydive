@@ -30,7 +30,7 @@ while it runs (about 2 minutes without `model`).
 | 3 | a11y | Accessibility switch after the server ends by stdin close and by SIGTERM | both equal the value before the test |
 | 4 | pointer | Closed-loop uinput pointer to 5 targets on eDP-1 (logical 1536×864), including corners | each target within ±1 px, ≤ 110 ms; (1530,860) near the edge does not hang |
 | 5 | paste | `dolphin-paste-path` pastes a path into Dolphin's location bar; clipboard marker restored | task ✓ and clipboard back to `waydive-clipboard-marker` |
-| 6 | bench | All 6 scripted sandbox tasks (`waydive bench tasks --decider scripted --live`) | 5/6 ✓ expected (`dolphin-new-folder`: F10 opens no dialog, also in Python); compare times with `docs/benchmark.md` |
+| 6 | bench | All 6 scripted sandbox tasks (`waydive bench tasks --decider scripted --live`) | 6/6 ✓ (`dolphin-new-folder` now via the D-Bus action `create_dir`); compare times with `docs/benchmark.md` |
 | 7 | confirm | `type_text` into Konsole opens the zenity dialog; human clicks Deny | `NOT DONE: denied by user`, nothing typed. Optionally rerun and wait 60 s: timeout must also deny |
 | 8 | model | `bench synthetic` and two tasks with the local model (only if Ollama runs) | numbers comparable with Python in `docs/local-models.md` |
 | 9 | MCP in Claude Code | manual: `claude mcp add --scope user waydive -- <path-to-waydive>/rust/target/release/waydive mcp`, new session, one Czech sentence, e.g. „Otevři v Dolphinu složku ~/waydive-bench/dokumenty a řekni mi, jaké soubory v ní jsou.“ | 15 tools listed, Claude uses list_apps/open_path/wait_for/find on its own, answer names `poznamka.txt`, a11y off again after the session |

@@ -156,7 +156,9 @@ Server Claudovi sám vysvětlí, jak postupovat (instrukce MCP), a kromě
 základních nástrojů má i nástroje na úrovni úkolu: `list_apps` (otevřená okna,
 nainstalované aplikace, uživatelské složky), `open_path` (bere i „Stažené“,
 „Downloads“, „~/x“), `wait_for`, `find` a `click_text` (podle viditelného
-popisku, bez ohledu na velikost písmen a diakritiku) a `guide` (postupy a
+popisku, bez ohledu na velikost písmen a diakritiku), `app_actions` /
+`app_action` (libovolný příkaz z menu KDE aplikace přes D-Bus, bez otevírání
+menu) a `guide` (postupy a
 zkratky pro Dolphin, Kate, Nastavení, Konsole, Okular, souborové dialogy,
 aplikace v liště a prohlížeče). `launch_app` u aplikace, která běží jen jako
 ikona v liště, vrátí její okno přes D-Bus. Prompt MCP `do` (v Claude Code `/mcp__waydive__do <úkol>`) zabalí
@@ -210,7 +212,7 @@ výše, vidí vyskakovací menu a odmítne kliknout, když myší hýbe někdo j
 * Živě zatím neprošlo: vyskakovací menu (opraveno, čeká na nový běh), vrácení
   schránky po vložení, hledání v Nastavení, `waydive mcp` zaregistrovaný v
   Claude Code, `waydive run` s lokálním modelem, kontrola ruky na myši.
-  79 jednotkových testů plochu nepotřebuje. Podrobnosti:
+  82 jednotkových testů plochu nepotřebuje. Podrobnosti:
   [docs/live-tests.md](docs/live-tests.md).
 
 ## Benchmark

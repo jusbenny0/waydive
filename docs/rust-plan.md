@@ -1,7 +1,6 @@
 # Rust rewrite: plan
 
-Status 21. 12. 2026: parts 1–6 and 8 written, part 7 deferred, 79 unit tests
-(core 47, desktop 14, binary 18), no desktop needed for any of them.
+Status 21. 12. 2026: parts 1–6, 8 and 9 written, part 7 deferred, 82 unit tests, no desktop needed for any of them.
 Checked live earlier the same day (before live testing was paused): the
 AT-SPI reader gives output identical to Python on Dolphin (36 elements,
 48–64 ms vs 55–82 ms), the closed-loop uinput pointer reaches ±1 px in
@@ -84,6 +83,13 @@ rust/
    (`org.freedesktop.Application.Activate`), MCP prompt `do`, longer server instructions (in the style
    of the Blender MCP server). Pure logic in `waydive-core/src/find.rs`.
 
+9. **App actions** – KDE apps export every menu/toolbar action over D-Bus
+   (`/<app>/<Window>_<n>/actions/<name>`, `org.qtproject.Qt.QAction.trigger`;
+   Dolphin: 132). MCP tools `app_actions` / `app_action`, destructive ones
+   (delete, trash, quit, close …) ask the human. The bench task
+   `dolphin-new-folder` uses `create_dir` instead of F10, which never opened the
+   dialog. Code: `waydive-desktop/src/kde_actions.rs`.
+
 Kept on purpose: window geometry and pointer position still come from
 `kdotool` (one short process per call). KWin scripting over D-Bus would save
 a few ms per call but needs a script loaded into KWin; not worth it while the
@@ -92,5 +98,7 @@ model step takes 0.2–1 s.
 Done: 1–6 (commits `79da97a`, `0e55ddd`, `4c5a9e4`, `7e3ffda`, `198acc2` and
 earlier on `rust-perception` / `rust-actions`).
 
-Switch-over: when parts 1–5 pass and a live run matches the Python numbers,
-the README points to the Rust binary and Python moves to `legacy/`.
+Switch-over (decided 21. 12.): the README already recommends the Rust binary
+as the MCP server; the Python package stays where it is as the reference for
+the parity test (moving it to `legacy/` would only break paths in docs and
+scripts). It gets bug fixes, no new features.

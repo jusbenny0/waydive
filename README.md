@@ -161,7 +161,8 @@ The server tells Claude how to work (its MCP instructions), and besides the
 low-level tools it has task-level ones: `list_apps` (open windows, installed
 apps, user folders), `open_path` (accepts "Stažené", "Downloads", "~/x"),
 `wait_for`, `find` and `click_text` (by visible label, case and diacritics
-ignored) and `guide` (recipes and shortcuts for Dolphin, Kate, System
+ignored), `app_actions` / `app_action` (any menu command of a KDE app over
+D-Bus, no menu has to be opened) and `guide` (recipes and shortcuts for Dolphin, Kate, System
 Settings, Konsole, Okular, file dialogs, tray apps, browsers). `launch_app` on an
 app that already runs only as a tray icon brings its window back over D-Bus. The MCP prompt `do`
 (`/mcp__waydive__do <task>` in Claude Code) wraps one sentence into that
@@ -215,7 +216,7 @@ pointer that refuses to click when someone else moves the mouse.
   windows.
 * Not yet passed live: popup menus (fixed, rerun pending), clipboard restore
   after paste, System Settings search, `waydive mcp` registered in Claude Code,
-  `waydive run` with a local model, the hand-on-the-mouse check. 79 unit tests
+  `waydive run` with a local model, the hand-on-the-mouse check. 82 unit tests
   need no desktop. Details: [docs/live-tests.md](docs/live-tests.md).
 
 ## Benchmark

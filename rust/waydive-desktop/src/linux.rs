@@ -220,6 +220,14 @@ impl Platform for LinuxPlatform {
         self.kwin.find(pattern, by_class)
     }
 
+    fn app_actions(&mut self, win: &WindowInfo) -> PResult<Vec<waydive_core::controller::AppAction>> {
+        crate::kde_actions::list(&mut crate::kwin::system_runner(), win.pid)
+    }
+
+    fn trigger_app_action(&mut self, win: &WindowInfo, name: &str) -> PResult<()> {
+        crate::kde_actions::trigger(&mut crate::kwin::system_runner(), win.pid, name)
+    }
+
     fn list_windows(&mut self) -> PResult<Vec<WindowInfo>> {
         let ids = self.kwin.find(".", false)?;
         Ok(ids.iter().filter_map(|w| self.kwin.window(w).ok()).filter(crate::apps::is_app_window).collect())
