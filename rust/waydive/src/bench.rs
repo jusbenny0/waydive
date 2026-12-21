@@ -369,7 +369,11 @@ pub fn tasks<P: Platform>() -> Vec<Task<P>> {
                         let s = l.desk.observe(400).map_err(|e| e.to_string())?;
                         let fields: Vec<String> = s.nodes.iter().filter(|n| n.editable || n.role == "text" || n.role == "entry")
                             .map(|n| format!("[{}] {} '{}' text={:?} states={:?}", n.id, n.role, n.name, n.text, n.states)).collect();
-                        return Err(format!("typed (AT-SPI, then click + keys) but no field shows 'mouse': {}", fields.join("; ")));
+                        let named: Vec<String> = s.nodes.iter().filter(|n| n.name.to_lowercase().contains("mouse") || n.name.to_lowercase().contains("myš"))
+                            .map(|n| format!("[{}] {} '{}'", n.id, n.role, n.name)).collect();
+                        let w = l.kwin.active_window().map(|w| format!("{} ({})", w.title, w.wm_class)).unwrap_or_default();
+                        return Err(format!("typed (AT-SPI, then click + keys) but no field shows 'mouse': {} | elements named mouse: {} | active window: {w}",
+                            fields.join("; "), if named.is_empty() { "none".into() } else { named.join("; ") }));
                     }
                 }
                 Ok(())

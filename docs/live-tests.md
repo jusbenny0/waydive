@@ -26,7 +26,7 @@ while it runs (about 2 minutes without `model`).
 | # | Section | What is checked | Pass when |
 |---|---|---|---|
 | 1 | parity | Rust `observe` (via `waydive mcp`, dry run) vs Python `Desktop.observe()` on the same Dolphin window | `parity.diff` empty |
-| 2 | popup | Menu key in Dolphin opens the context menu; `observe` lists it first; toplevels of the app dumped to `popup-toplevels.txt`; screenshot saved | header `popup open: [1]..[n]` present. Then by eye: are the `@(x,y)` of the menu items on the menu in `shot-1.png`? If yes, popup elements may get pointer clicks (remove the AT-SPI-only rule in `controller.rs`, `in_popup`). If the header is missing, note the menu's real AT-SPI role and add it to `POPUP_ROLES` |
+| 2 | popup | Right click on the first folder in Dolphin opens the context menu; `observe` lists it first; toplevels of the app dumped to `popup-toplevels.txt`; screenshot saved | header `popup open: [1]..[n]` present. Then by eye: are the `@(x,y)` of the menu items on the menu in `shot-1.png`? If yes, popup elements may get pointer clicks (remove the AT-SPI-only rule in `controller.rs`, `in_popup`). If the header is missing, note the menu's real AT-SPI role and add it to `POPUP_ROLES` |
 | 3 | a11y | Accessibility switch after the server ends by stdin close and by SIGTERM | both equal the value before the test |
 | 4 | pointer | Closed-loop uinput pointer to 5 targets on eDP-1 (logical 1536×864), including corners | each target within ±1 px, ≤ 110 ms; (1530,860) near the edge does not hang |
 | 5 | paste | `dolphin-paste-path` pastes a path into Dolphin's location bar; clipboard marker restored | task ✓ and clipboard back to `waydive-clipboard-marker` |
@@ -74,6 +74,16 @@ fields. The script stopped with "syntax error" in the model section because
 it was edited while running (bash reads scripts piecewise); it is now one
 block that bash reads whole before starting. The model section now reports
 how many of its 2 tasks passed instead of always DONE.
+
+**21. 12. 2026, fourth run, commit `189e058`** (started 17:31:59, before
+`7c5f18a`; the script was edited during the run again, which explains the
+model section's "local: can only be used in a function" and the missing
+"a11y after"; the model tasks never ran): parity, a11y, pointer, paste, say
+OK, bench 5/6. popup: the reader now sees Dolphin (fix confirmed), but the
+Menu key opened no menu at all (screenshot and toplevel dump show none), so
+the section now right-clicks the first folder. settings-search: the field
+'Search' was focused, its text stayed empty after AT-SPI insert and keys;
+`7c5f18a` adds a real click into the field (not in this run).
 
 ## After the run
 - Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.

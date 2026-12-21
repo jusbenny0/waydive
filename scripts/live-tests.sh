@@ -91,8 +91,10 @@ with A11yBus(): print(Desktop(dry_run=True).observe().render(150))' > "$OUT/pari
 popup)  # context menu appears first in observe; screenshot to compare positions by eye
     reset_sandbox; open_dolphin "$SANDBOX"
     TOPS="$ROOT/rust/target/release/examples/toplevels"
-    # observe first (Dolphin registers on the a11y bus), then open the menu and read again
-    mcp '{"name":"observe","arguments":{"max_elements":3}}' '{"name":"press_key","arguments":{"combo":"menu"}}' '{"name":"observe","arguments":{}}' > "$OUT/popup.txt" 2>&1
+    # observe first (Dolphin registers on the a11y bus), then right-click the first
+    # folder with the real pointer and read again. The Menu key opened no menu in
+    # the 4th run (21. 12.: nothing in the screenshot nor among the app's toplevels).
+    mcp '{"name":"observe","arguments":{"max_elements":3}}' '{"name":"click","arguments":{"element":1,"button":"right"}}' '{"name":"observe","arguments":{}}' > "$OUT/popup.txt" 2>&1
     "$TOPS" > "$OUT/popup-toplevels.txt" 2>&1          # while the menu is still open
     mcp '{"name":"screenshot","arguments":{}}' >> "$OUT/popup.txt" 2>&1   # (the screenshot may close the menu)
     if grep -q "^popup open:" "$OUT/popup.txt"; then result popup OK "header present; check popup coordinates in popup.txt vs shot-1.png"
