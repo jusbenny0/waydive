@@ -204,8 +204,22 @@ impl Reader {
         let Ok(b) = TextProxy::builder(self.bus()).destination(name) else { return String::new() };
         let Ok(b) = b.path(r.path().clone()) else { return String::new() };
         let Ok(t) = b.build().await else { return String::new() };
-        let n = t.character_count().await.unwrap_or(0).min(200);
-        t.get_text(0, n).await.unwrap_or_default()
+        let n = t.character_count().await.unwrap_or(0);
+        // Some fields (Qt Quick, suspected live 21. 12. in System Settings'
+        // search) report 0 characters while holding text: then ask for the
+        // whole text (-1 = to the end) and cut it here.
+        let text = if n > 0 { t.get_text(0, n.min(200)).await.unwrap_or_default() } else { t.get_text(0, -1).await.unwrap_or_default() };
+        text.chars().take(200).collect()
+    }
+
+    /// Diagnostics for one element: (character_count, text by count, text to the end).
+    pub async fn text_probe(&self, handle: &str) -> Option<(i32, String, String)> {
+        let (name, path) = split_handle(handle)?;
+        let t = TextProxy::builder(self.bus()).destination(name.to_string()).ok()?.path(path.to_string()).ok()?.build().await.ok()?;
+        let n = t.character_count().await.unwrap_or(-1);
+        let a = t.get_text(0, n.max(0)).await.unwrap_or_else(|e| format!("<error {e}>"));
+        let b = t.get_text(0, -1).await.unwrap_or_else(|e| format!("<error {e}>"));
+        Some((n, a, b))
     }
 
     /// Read one subtree into a [`RawNode`]; hidden subtrees are cut early.

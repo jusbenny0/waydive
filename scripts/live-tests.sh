@@ -3,7 +3,7 @@
 # mouse and keyboard: run only with the owner's OK, on the laptop screen (eDP-1).
 #
 #   scripts/live-tests.sh --live [section ...]
-#   sections: parity popup a11y pointer paste bench say confirm model (default: all but confirm, model)
+#   sections: parity popup a11y pointer paste bench say settings confirm model (default: all but settings, confirm, model)
 #   WAYDIVE_YES=1 skips the 'ano' prompt (the idle check still runs)
 #
 # Results: live-results/<time>/ (outputs, screenshots, summary.txt).
@@ -97,7 +97,8 @@ popup)  # context menu appears first in observe; screenshot to compare positions
     mcp '{"name":"observe","arguments":{"max_elements":3}}' '{"name":"click","arguments":{"element":1,"button":"right"}}' '{"name":"observe","arguments":{}}' > "$OUT/popup.txt" 2>&1
     "$TOPS" > "$OUT/popup-toplevels.txt" 2>&1          # while the menu is still open
     mcp '{"name":"screenshot","arguments":{}}' >> "$OUT/popup.txt" 2>&1   # (the screenshot may close the menu)
-    if grep -q "^popup open:" "$OUT/popup.txt"; then result popup OK "header present; check popup coordinates in popup.txt vs shot-1.png"
+    mv -f "$OUT/shot-1.png" "$OUT/popup-shot.png" 2>/dev/null
+    if grep -q "^popup open:" "$OUT/popup.txt"; then result popup OK "header present; check popup coordinates in popup.txt vs popup-shot.png"
     else result popup MISSING "no popup header; roles of the app's windows are in popup-toplevels.txt"; fi
     mcp '{"name":"press_key","arguments":{"combo":"escape"}}' >/dev/null 2>&1
     # why F10 (New Folder) never opens a dialog: what does the app show after it?
@@ -143,6 +144,20 @@ say)  # "just say it" tools: list_apps, open_path, wait_for, find, click_text
         result say OK "app listed, folder opened, file found and clicked (see say-*.txt)"
     else result say FAIL "see say-1.txt, say-2.txt"; fi
     close_new_dolphins "$BEFORE" ;;
+settings)  # diagnostics: does typed text reach System Settings' search field, and can AT-SPI read it?
+    SS_BEFORE=$(kdotool search --class systemsettings 2>/dev/null | sort)
+    systemsettings >/dev/null 2>&1 &
+    for _ in $(seq 40); do kdotool getactivewindow getwindowclassname 2>/dev/null | grep -qi systemsettings && break; sleep 0.25; done
+    sleep 2; to_laptop; sleep 0.5
+    (cd rust && ./target/release/examples/snapshot --fields) > "$OUT/settings-fields.txt" 2>&1
+    # the search field has the focus when the window opens: type into the focused widget
+    mcp '{"name":"type_text","arguments":{"text":"mouse"}}' > "$OUT/settings.txt" 2>&1; sleep 1
+    echo "=== after typing" >> "$OUT/settings-fields.txt"
+    (cd rust && ./target/release/examples/snapshot --fields) >> "$OUT/settings-fields.txt" 2>&1
+    mcp '{"name":"screenshot","arguments":{}}' >> "$OUT/settings.txt" 2>&1
+    mv -f "$OUT/shot-1.png" "$OUT/settings-shot.png" 2>/dev/null
+    grep -q "^field .*mouse" "$OUT/settings-fields.txt" && result settings OK "AT-SPI reads 'mouse' from a field" || result settings FAIL "see settings-fields.txt (count vs text to end) and the screenshot"
+    for w in $(comm -13 <(echo "$SS_BEFORE") <(kdotool search --class systemsettings 2>/dev/null | sort)); do kdotool windowclose "$w"; done ;;
 confirm)  # zenity: Deny and timeout must both refuse (needs a human click)
     konsole >/dev/null 2>&1 & sleep 2; to_laptop
     echo "A confirmation dialog will open: click DENY." 

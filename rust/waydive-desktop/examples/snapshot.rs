@@ -1,5 +1,7 @@
 //! Live check: print the element list of a window, like Python `observe`.
-//! Usage: cargo run -p waydive-desktop --example snapshot [-- <kwin window id>]
+//! Usage: cargo run -p waydive-desktop --example snapshot [-- [--fields] <kwin window id>]
+//! `--fields`: also print, for every editable element, its AT-SPI character
+//! count and the text read by count and to the end (diagnostics).
 //! Turns the accessibility bus on if needed and restores it afterwards.
 
 use std::process::Command;
@@ -32,7 +34,9 @@ fn geometry(wid: &str) -> Rect {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let wid = std::env::args().nth(1).unwrap_or_else(|| kdotool(&["getactivewindow"]));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let fields = args.iter().any(|a| a == "--fields");
+    let wid = args.iter().find(|a| !a.starts_with("--")).cloned().unwrap_or_else(|| kdotool(&["getactivewindow"]));
     let title = kdotool(&["getwindowname", &wid]);
     let class = kdotool(&["getwindowclassname", &wid]);
     let pid: u32 = kdotool(&["getwindowpid", &wid]).parse()?;
@@ -41,13 +45,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let t = std::time::Instant::now();
     let result = async {
         let reader = Reader::connect().await?;
-        reader.snapshot(pid, &title, &class, frame, &Limits::default()).await
+        let snap = reader.snapshot(pid, &title, &class, frame, &Limits::default()).await?;
+        let mut probes = vec![];
+        if fields {
+            for n in snap.nodes.iter().filter(|n| n.editable || n.role == "text" || n.role == "entry") {
+                probes.push(format!("[{}] {} {:?} states={:?}: {:?}", n.id, n.role, n.name, n.states, reader.text_probe(&n.handle).await));
+            }
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((snap, probes))
     }
     .await;
     let elapsed = t.elapsed();
     switch.restore().await?;
-    let snap = result?;
+    let (snap, probes) = result?;
     println!("{}", snap.render(None));
+    for p in probes {
+        println!("field {p}");
+    }
     eprintln!("nodes={} time={:?}", snap.nodes.len(), elapsed);
     Ok(())
 }
