@@ -16,9 +16,9 @@ move the mouse or type, Waydive stops and waits (Zrušit / Pokračovat).
 |---|---|---|
 | Bar | `skin.TopBar`, a wlr-layer-shell surface (top layer, anchored top, no keyboard focus) through LayerShellQt called with ctypes (`layer_shell.py`) | never steals the focus from the window Waydive works in; checked in a nested, isolated KWin (`kwin_wayland --virtual`, own runtime dir and D-Bus): 3 layer surfaces, bar at the top centre |
 | States | listening (level bars + "Mluv, ticho = konec"), transcribing, working (current tool), speaking, done, error, paused | hides after 8 s of nothing; the shortcut brings it back; a click on the text opens the log panel |
-| Waydive cursor | `skin.CursorDriver` + one click-through overlay per screen (layer-shell overlay); `cursor_path`: bezier arc, every third click a loop or a figure eight, then a short calm approach that ends exactly on the target (unit tested); trail fades with ease-out after it stops; ripple on click; 60 fps timer, drawing only | the real pointer is moved by waydive itself; the flight adds ~0.3–0.9 s before a click (flourishes up to ~1.6 s), `WAYDIVE_CURSOR=off` removes it |
+| Waydive cursor | `skin.CursorDriver` + one click-through overlay per screen (layer-shell overlay); `cursor_path`: bezier arc, every third click a loop or a figure eight, then a short calm approach that ends exactly on the target (unit tested); trail fades with ease-out after it stops; ripple on click; 60 fps timer, drawing only | the real pointer is moved by waydive itself. Only a click waits for the cursor to land: 0.2–0.6 s, with a loop or figure eight (every third click) up to 1.4 s; typing, keys and scrolling do not wait. `WAYDIVE_CURSOR=off` removes it |
 | Presence | waydive (`presence.rs`, env `WAYDIVE_PRESENCE_SOCK`) sends one JSON line before every input (after the safety check, also in a dry run) and waits for `go` / `cancel` | the cursor flies first, then `go`; while paused the answer waits; Stop answers `cancel` and the action is not done. Without the socket nothing waits (other uses of waydive unchanged) |
-| User first | `input_watch.py` reads `/dev/input/event*` (user in group `input`), counts key/button presses and pointer movement over ~30 px in 0.5 s; waydive's own virtual device is skipped by name; no key codes are kept | checked live 21. 12.: Adam moving his mouse paused the task and the click waited until Pokračovat |
+| User first | an action held while paused is not done after Pokračovat: waydive gets `cancel` ("the screen may have changed: observe again") and the model looks again, so nothing lands in a window the user opened meanwhile. `input_watch.py` reads `/dev/input/event*` (user in group `input`), counts key/button presses and pointer movement over ~30 px in 0.5 s; waydive's own virtual device is skipped by name; no key codes are kept | checked 21. 12. on this computer: real input activity paused a running task and the click waited. Approving a zenity dialog also counts as activity, so the task pauses after it |
 | Speech to text | faster-whisper `large-v3-turbo`, int8, CPU, `language="cs"` | load 1.8 s, 2–9 s of speech in 2.4–3.8 s, ~2.1 GB RAM, unloaded after 10 idle minutes; no network once cached |
 | Spoken answer | piper 1.9 (`piper-tts` in the venv) with `cs_CZ-jirka-medium` → `pw-play` | 0.13 s to synthesize 5.9 s of speech, ~255 MB; whisper transcribed the sample back word for word. Mute button; Stop or a new command cuts it |
 | Model | `claude -p --model claude-haiku-5-5` (the user's Claude Code login) | `--tools ""` (no built-in shell or file edits), `--strict-mcp-config`, allowed: `mcp__waydive`, `mcp__waydive-shell` |
@@ -48,9 +48,12 @@ Audio is never saved or sent; the transcript and what the tools read go to Claud
 * Presence end to end with a stub server: `go` after the flight (0.5 s),
   pause → the click waits → Pokračovat → `go`; Stop while paused → `cancel`,
   nothing done.
-* Microphone path with a fake `pw-record`; TTS round trip through whisper.
+* Microphone path with a fake `pw-record`; TTS round trip through whisper
+  (synthesis to a WAV only: playing it through `pw-play` not heard yet).
 * Layer-shell bar and overlays in an isolated nested KWin with two outputs.
-* Unit tests: voice_core 13, cursor_path 6, input_watch 5, shell 5; Rust 88.
+* Unit tests: voice_core 13, cursor_path 6, input_watch 5, shell 6; Rust 88.
+* Overlays are click-through: the Wayland log shows an empty input region on
+  both overlay surfaces; the bar keeps its input.
 * Not checked live yet: the bar and cursor on Adam's real desktop, a real
   microphone and Czech accuracy, the KDE shortcut, `install.sh` from scratch.
 * All waydive tools are allowed without a step between transcript and action

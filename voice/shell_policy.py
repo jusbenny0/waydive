@@ -13,26 +13,36 @@ import shlex
 from dataclasses import dataclass
 
 # read-only, safe with any arguments (unless a flag below makes them write)
+# (no `env`, `nice`, `timeout` …: they run another program; no ping/dig/host:
+# they send something out of the computer)
 READ_ONLY = {
     "ls", "cat", "head", "tail", "wc", "file", "stat", "du", "df", "free", "uptime", "date", "cal",
     "whoami", "id", "pwd", "hostname", "uname", "lsblk", "lscpu", "lsusb", "lspci", "ps", "pgrep",
-    "which", "whereis", "type", "echo", "printf", "grep", "rg", "find", "fd", "tree", "realpath",
+    "which", "whereis", "echo", "printf", "grep", "rg", "find", "fd", "tree", "realpath",
     "readlink", "basename", "dirname", "sort", "uniq", "cut", "diff", "cmp", "md5sum", "sha256sum",
-    "env", "printenv", "locale", "sensors", "nproc", "journalctl", "pactl", "wpctl", "kdotool",
-    "xdg-mime", "fc-list", "lsof", "ip", "ss", "ping", "dig", "host", "nmcli",
+    "printenv", "locale", "sensors", "nproc", "journalctl", "pactl", "wpctl", "kdotool",
+    "fc-list", "lsof", "ip", "ss", "nmcli",
 }
 # commands with subcommands: only these subcommands are read-only
 SUBCOMMANDS = {
     "git": {"status", "log", "diff", "show", "branch", "remote", "rev-parse", "blame", "shortlog", "describe", "tag"},
+    "xdg-mime": {"query"},
     "systemctl": {"status", "is-active", "is-enabled", "list-units", "list-timers", "show", "--user"},
     "pacman": {"-Q", "-Qi", "-Ql", "-Qs", "-Si", "-Ss", "-Qe", "-Qm", "-Qdt"},
     "flatpak": {"list", "info", "search"},
     "nmcli": {"general", "device", "connection", "radio", "-t", "-f"},
     "ip": {"a", "addr", "address", "r", "route", "link", "-br", "-4", "-6", "-c"},
 }
-# flags that make an otherwise read-only command change things
+# git subcommands that only list when given no other arguments than these
+GIT_LISTING = {"branch": {"-a", "-r", "-v", "-vv", "--all", "--list", "-l", "--show-current", "--remotes"},
+               "tag": {"-l", "--list", "-n"}, "remote": {"-v", "show", "get-url"}}
+# flags that make an otherwise read-only command change things or run others
 WRITING_FLAGS = {
-    "find": {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"},
+    "find": {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"},
+    "fd": {"-x", "-X", "--exec", "--exec-batch"},
+    "rg": {"--pre", "--pre-glob"},
+    "tree": {"-o"},
+    "file": {"-C", "--compile"},
     "sort": {"-o", "--output"},
     "journalctl": {"--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush"},
     "nmcli": {"up", "down", "delete", "modify", "add", "connect", "disconnect", "off", "on"},
@@ -70,7 +80,7 @@ def decide(command: str) -> Decision:
         argv = shlex.split(command)
     except ValueError as e:
         return Decision("refuse", f"cannot parse: {e}")
-    words = [w for w in re.split(r"[\s|;&()`$<>]+", command) if w]
+    words = [w for w in re.split(r"[\s|;&()`$<>'\"]+", command) if w]  # also inside quotes
     names = {w.rsplit("/", 1)[-1] for w in words}
     names |= {n.split(".", 1)[0] for n in names if "." in n}  # mkfs.ext4
     hit = sorted(names & REFUSED)
@@ -95,7 +105,16 @@ def decide(command: str) -> Decision:
             return Decision("ask", f"{prog} {sub} may change the system", argv, destructive or prog in DESTRUCTIVE)
     elif prog not in READ_ONLY:
         return Decision("ask", f"{prog} is not on the read-only list", argv, destructive)
-    bad = WRITING_FLAGS.get(prog, set()) & set(argv[1:])
+    if prog == "git" and len(argv) > 1 and argv[1] in GIT_LISTING:
+        extra = [a for a in argv[2:] if a not in GIT_LISTING[argv[1]]]
+        if argv[1] == "remote" and len(argv) > 2 and argv[2] in ("show", "get-url"):
+            extra = []
+        if extra:
+            return Decision("ask", f"git {argv[1]} {extra[0]} may change the repository", argv, True)
+    flags = {a.split("=", 1)[0] for a in argv[1:]}  # --output=file
+    bad = WRITING_FLAGS.get(prog, set()) & flags
     if bad:
-        return Decision("ask", f"{prog} {sorted(bad)[0]} changes things", argv, True)
+        return Decision("ask", f"{prog} {sorted(bad)[0]} changes things or runs another program", argv, True)
+    if prog == "uniq" and len([a for a in argv[1:] if not a.startswith("-")]) > 1:
+        return Decision("ask", "uniq with two files writes the second one", argv, True)
     return Decision("run", "read-only command", argv, False)

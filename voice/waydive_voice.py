@@ -410,7 +410,7 @@ class VoiceWindow(QWidget):
         except (json.JSONDecodeError, UnicodeDecodeError):
             self.reply(c, "go")
             return
-        if self.proc is None:  # stopped meanwhile
+        if self.proc is None or self.stopped:  # stopped meanwhile
             self.reply(c, "cancel the user stopped the task")
             return
         kind, x, y = req.get("kind", ""), req.get("x"), req.get("y")
@@ -423,16 +423,25 @@ class VoiceWindow(QWidget):
         if not self.driver.placed:
             p = pointer_position()
             self.driver.place(*(p or (x, y)))
-        self.driver.fly(x, y, click=kind == "click", on_arrive=lambda: self.go_when_free(c))
+        if kind == "click":
+            # the click waits for the cursor to land (0.3–1.2 s): you see where it clicks
+            self.driver.fly(x, y, click=True, on_arrive=lambda: self.go_when_free(c))
+        else:
+            # typing, keys, scrolling: the cursor goes there, the action does not wait
+            self.driver.fly(x, y, click=False)
+            self.go_when_free(c)
 
     def go_when_free(self, c: QLocalSocket):
-        if self.paused:
+        if self.proc is None or self.stopped:
+            self.reply(c, "cancel the user stopped the task")
+        elif self.paused:
             self.pending.append(c)
         else:
             self.reply(c, "go")
 
     @staticmethod
     def reply(c: QLocalSocket, answer: str):
+        log_file(f"presence: {answer[:60]}")
         if c.state() == QLocalSocket.LocalSocketState.ConnectedState:
             c.write((answer + "\n").encode())
             c.flush()
@@ -462,7 +471,10 @@ class VoiceWindow(QWidget):
         self.watch.quiet(1.2)  # the click on Continue itself is not "taking the mouse"
         self.watch.armed = self.proc is not None
         self.bar_state("working", "Pokračuji…")
-        self.release_pending("go")
+        # the user had the desktop meanwhile: an action prepared before may now
+        # hit another window or place. Not done; the model looks again.
+        self.release_pending("cancel paused while the user used the computer; the screen may have changed: "
+                             "observe again, then do the step again")
 
     # ---------------------------------------------------------------- ui
     def set_status(self, s: str):

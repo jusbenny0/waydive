@@ -83,7 +83,7 @@ class Path:
 
 def flight_time(dist: float) -> float:
     """Seconds for a plain flight: quick for short hops, capped for long ones."""
-    return min(0.9, 0.28 + dist / 2400)
+    return min(0.6, 0.22 + dist / 3000)
 
 
 def plan(start: Pt, end: Pt, style: str = "arc", rng: random.Random | None = None) -> Path:
@@ -104,12 +104,12 @@ def plan(start: Pt, end: Pt, style: str = "arc", rng: random.Random | None = Non
         # circle tangent to the heading at f: centre to the side
         centre = (f[0] - side * r * math.sin(heading), f[1] + side * r * math.cos(heading))
         phase = math.atan2(f[1] - centre[1], f[0] - centre[0])
-        mid = Segment("loop", 0.55, (centre, r, phase, side))
+        mid = Segment("loop", 0.42, (centre, r, phase, side))
     else:  # infinity
         r = rng.uniform(42, 56)
-        mid = Segment("infinity", 0.8, (f, r, heading, side))
+        mid = Segment("infinity", 0.6, (f, r, heading, side))
     a1, a2 = _arc_controls(f, end, side * 0.08)
-    last = Segment("bezier", 0.26, (f, a1, a2, end))
+    last = Segment("bezier", 0.2, (f, a1, a2, end))
     return Path([first, mid, last], end)
 
 

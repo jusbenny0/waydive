@@ -36,8 +36,8 @@ class Paths(unittest.TestCase):
         self.assertEqual(len(arc.segments), 1)
         self.assertEqual([s.kind for s in loop.segments], ["bezier", "loop", "bezier"])
         self.assertEqual([s.kind for s in inf.segments], ["bezier", "infinity", "bezier"])
-        self.assertLess(arc.duration, 1.0)
-        self.assertLess(inf.duration, 2.0)
+        self.assertLessEqual(arc.duration, 0.6)
+        self.assertLessEqual(inf.duration, 1.4)  # the longest wait before a click
         # the loop really goes round: it reaches points away from the straight line
         ys = [abs(loop.at(loop.segments[0].duration + loop.segments[1].duration * k / 20)[1]) for k in range(21)]
         self.assertGreater(max(ys), 30)
