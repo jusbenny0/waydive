@@ -325,7 +325,7 @@ class VoiceWindow(QWidget):
         self.bar.setWindowTitle("Waydive lišta")
         self.bar.muted = self.muted
         self.bar_layer = layer_shell.make_layer(self.bar, layer=layer_shell.LAYER_TOP, anchors=layer_shell.ANCHOR_TOP,
-                                                keyboard=layer_shell.KEYBOARD_NONE, margins=(0, 10, 0, 0))
+                                                keyboard=layer_shell.KEYBOARD_NONE, margins=(0, 6, 0, 0))
         if not self.bar_layer:  # X11/offscreen: an ordinary frameless always-on-top window
             self.bar.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                                     | Qt.WindowType.Tool)

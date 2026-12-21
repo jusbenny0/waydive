@@ -107,6 +107,7 @@ class TopBar(QWidget):
     panel = pyqtSignal()
 
     H = 56
+    PAD = 8      # room for the soft shadow around the pill
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -127,7 +128,7 @@ class TopBar(QWidget):
     @staticmethod
     def size_for(state: str):
         from PyQt6.QtCore import QSize
-        return QSize(640 if state == "paused" else 560, TopBar.H)
+        return QSize((640 if state == "paused" else 560) + 2 * TopBar.PAD, TopBar.H + TopBar.PAD + 10)
 
     def now(self) -> float:
         return self.clock if self.clock is not None else time.monotonic() - self.t0
@@ -143,13 +144,13 @@ class TopBar(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        r = QRectF(self.PAD, 2, self.width() - 2 * self.PAD, self.H)
         rad = r.height() / 2
         # soft shadow
-        for i, a in ((6, 18), (3, 30)):
-            p.setPen(Qt.PenStyle.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
+        for i, a in ((8, 10), (6, 16), (4, 22), (2, 30)):
             p.setBrush(QColor(0, 0, 0, a))
-            p.drawRoundedRect(r.adjusted(-0, i * 0.5, 0, i * 0.5), rad, rad)
+            p.drawRoundedRect(r.adjusted(-i * 0.5, i * 0.6, i * 0.5, i * 0.9), rad + i * 0.5, rad + i * 0.5)
         p.setBrush(GLASS)
         accent = self.accent()
         border = QLinearGradient(r.topLeft(), r.topRight())
@@ -256,7 +257,7 @@ class TopBar(QWidget):
 
     def paint_icon_button(self, p: QPainter, right: float, name: str, accent: QColor) -> float:
         d = 34
-        rect = QRectF(right - d, (self.height() - d) / 2, d, d)
+        rect = QRectF(right - d, 2 + (self.H - d) / 2, d, d)
         active = (name == "mic" and self.state == "listening") or (name == "mute" and self.muted)
         hot = name == "stop" and self.state in ("working", "listening", "transcribing", "speaking")
         if active:
@@ -281,7 +282,7 @@ class TopBar(QWidget):
     def paint_text_button(self, p: QPainter, right: float, label: str, name: str, accent: QColor, filled: bool) -> float:
         p.setFont(_font(13, QFont.Weight.DemiBold))
         w = QFontMetrics(p.font()).horizontalAdvance(label) + 28
-        rect = QRectF(right - w, (self.height() - 32) / 2, w, 32)
+        rect = QRectF(right - w, 2 + (self.H - 32) / 2, w, 32)
         p.setPen(Qt.PenStyle.NoPen if filled else QPen(QColor(255, 255, 255, 60), 1))
         p.setBrush(accent if filled else QColor(255, 255, 255, 10))
         p.drawRoundedRect(rect, 16, 16)

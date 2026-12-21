@@ -219,12 +219,13 @@ výše, akce z menu aplikací přes D-Bus, pokus o čtení vyskakovacích menu
   83 jednotkových testů plochu nepotřebuje. Podrobnosti:
   [docs/live-tests.md](docs/live-tests.md).
 
-## Hlasové okno (MVP, živě neověřené)
+## Hlasová lišta (živě neověřená)
 
-`voice/waydive-voice` otevře malé okno, do kterého se mluví: zvuk přes
-PipeWire, přepis lokálně přes faster-whisper, Claude Haiku (tvé přihlášení
-v Claude Code) jen s nástroji waydive. Ukazuje přepis, každou akci a tlačítko
-Stop; `--toggle` je pro klávesovou zkratku v KDE. Podrobnosti:
+`voice/waydive-voice` ukáže lištu nahoře na obrazovce, na kterou se mluví
+(jako Skydive na Macu): přepis řeči lokálně (faster-whisper), Claude Haiku
+jen s nástroji waydive a omezeným terminálem, viditelný kurzor Waydive, který
+dolétne ke každému kliknutí, odpovědi nahlas (piper, lokálně) a pozastavení,
+jakmile pohneš myší nebo začneš psát. Podrobnosti:
 [docs/voice.md](docs/voice.md).
 
 ## Benchmark

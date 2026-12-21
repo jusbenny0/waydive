@@ -1,60 +1,58 @@
 # Voice control
 
-## Voice window (`voice/`, built 21. 12. 2026, MVP)
+## Voice bar (`voice/`, 21. 12. 2026)
 
-A small always-on-top window, like Open Skydive's floating bar: you speak,
-the speech is transcribed on this machine, and Claude Haiku drives the
-desktop through the waydive MCP server. The window shows what it heard, every
-tool call with its result, the answer, and has Stop (also Esc).
+A bar at the top of the screen, modelled on OpenAI's Skydive for ChatGPT on
+the Mac (requested by Adam): you speak, the speech is transcribed on this
+machine, Claude Haiku drives the desktop through waydive, a visible Waydive
+cursor flies to every click, the answer is spoken aloud, and the moment you
+move the mouse or type, Waydive stops and waits (Zrušit / Pokračovat).
 
-| Part | Choice | Why |
+![bar states](img/voice-bar-states.png)
+
+![Waydive cursor](img/voice-cursor.gif)
+
+| Part | Choice | Why / measured |
 |---|---|---|
-| Audio | `pw-record --raw --rate 16000 --channels 1 --format s16 -` (PipeWire) | no extra library; the window reads 100 ms chunks |
-| End of speech | level-based endpointer (`voice_core.Endpointer`): noise floor from the first 0.3 s, speech 12 dB above it, end after 1.2 s of silence, at most 30 s, gives up after 8 s without speech | no model needed; the shortcut can also end it at once |
-| Speech to text | faster-whisper `large-v3-turbo`, int8 on the CPU, `language="cs"` | measured: loads in 1.8 s, a 2–9 s utterance in 2.4–3.8 s, about 2.1 GB RAM; unloaded after 10 idle minutes. GPU (CUDA) would be faster but ctranslate2 needs CUDA 12 + cuDNN 9 and the system has CUDA 13 without cuDNN |
-| Model | `claude -p --model claude-haiku-5-5` (Claude Code CLI, the user's own login, no API key) | stream-json output gives each tool call live; `--resume` continues the conversation for 5 minutes |
-| Tools | `--mcp-config` with only waydive, `--strict-mcp-config`, `--tools ""` (no shell, no file edits), `--allowedTools mcp__waydive` | the window can do nothing but what waydive allows; waydive's own confirmations (terminal, passwords, deleting …) still ask the human |
-| UI | PyQt6 (system package), `WindowStaysOnTopHint`, app id `waydive-voice` | already installed; no Kirigami/QML build |
-| Shortcut | `waydive-voice --toggle` (single instance over a local socket): listen → finish listening → stop the task | KDE global shortcuts fire on press only, hence the toggle |
-
-Focus: waydive acts on the *active* window. The window remembers the last
-active window that is not its own (kdotool, every 0.7 s) and, if it took the
-focus itself (a click on Mluv, typing), gives it back before Haiku starts.
-The system prompt also tells Haiku never to touch the 'Waydive hlas' window.
-
-Open Skydive (Valen-Team/open-skydive, read 21. 12.) does the same loop with
-its own vision model, a blue virtual pointer and approval modes; ideas taken:
-floating bar, Esc to stop, local speech, transcript and actions visible.
-Not taken: screenshots for every step (waydive reads the accessibility tree).
+| Bar | `skin.TopBar`, a wlr-layer-shell surface (top layer, anchored top, no keyboard focus) through LayerShellQt called with ctypes (`layer_shell.py`) | never steals the focus from the window Waydive works in; checked in a nested, isolated KWin (`kwin_wayland --virtual`, own runtime dir and D-Bus): 3 layer surfaces, bar at the top centre |
+| States | listening (level bars + "Mluv, ticho = konec"), transcribing, working (current tool), speaking, done, error, paused | hides after 8 s of nothing; the shortcut brings it back; a click on the text opens the log panel |
+| Waydive cursor | `skin.CursorDriver` + one click-through overlay per screen (layer-shell overlay); `cursor_path`: bezier arc, every third click a loop or a figure eight, then a short calm approach that ends exactly on the target (unit tested); trail fades with ease-out after it stops; ripple on click; 60 fps timer, drawing only | the real pointer is moved by waydive itself; the flight adds ~0.3–0.9 s before a click (flourishes up to ~1.6 s), `WAYDIVE_CURSOR=off` removes it |
+| Presence | waydive (`presence.rs`, env `WAYDIVE_PRESENCE_SOCK`) sends one JSON line before every input (after the safety check, also in a dry run) and waits for `go` / `cancel` | the cursor flies first, then `go`; while paused the answer waits; Stop answers `cancel` and the action is not done. Without the socket nothing waits (other uses of waydive unchanged) |
+| User first | `input_watch.py` reads `/dev/input/event*` (user in group `input`), counts key/button presses and pointer movement over ~30 px in 0.5 s; waydive's own virtual device is skipped by name; no key codes are kept | checked live 21. 12.: Adam moving his mouse paused the task and the click waited until Pokračovat |
+| Speech to text | faster-whisper `large-v3-turbo`, int8, CPU, `language="cs"` | load 1.8 s, 2–9 s of speech in 2.4–3.8 s, ~2.1 GB RAM, unloaded after 10 idle minutes; no network once cached |
+| Spoken answer | piper 1.9 (`piper-tts` in the venv) with `cs_CZ-jirka-medium` → `pw-play` | 0.13 s to synthesize 5.9 s of speech, ~255 MB; whisper transcribed the sample back word for word. Mute button; Stop or a new command cuts it |
+| Model | `claude -p --model claude-haiku-5-5` (the user's Claude Code login) | `--tools ""` (no built-in shell or file edits), `--strict-mcp-config`, allowed: `mcp__waydive`, `mcp__waydive-shell` |
+| Terminal | `shell_mcp.py`, tool `run_command`, policy `shell_policy.py` | read-only commands (ls, df, free, git status/log, pacman -Q, journalctl, find without -delete/-exec …) run at once; anything else asks in a zenity dialog (default No, 60 s = No, marked when it may delete or change data); sudo, su, dd, mkfs, curl, wget, ssh … are refused; 30 s limit, 4000 characters of output, local log `shell.log` |
+| Dialogs | waydive refuses any action in a confirmation dialog (zenity, "Confirm action", "Waydive: potvrď …") | so the model cannot answer its own confirmation |
 
 ### Use
 
 ```sh
-voice/install.sh                      # venv + faster-whisper, ~/.local/bin/waydive-voice, menu entry
+voice/install.sh                         # venv (faster-whisper, piper), Czech voice, ~/.local/bin/waydive-voice, menu entry
 voice/install.sh --shortcut Meta+Alt+V   # also writes the KDE shortcut (applies after re-login)
-waydive-voice                         # open and listen
-waydive-voice --say "otevři Stažené"  # typed command (also: type into the window)
-WAYDIVE_DRY_RUN=1 waydive-voice       # tools see the desktop but change nothing
+waydive-voice                            # show the bar and listen
+waydive-voice --toggle                   # for the shortcut: listen / finish listening / stop
+waydive-voice --say "otevři Stažené"     # typed command
+waydive-voice --panel                    # the log panel (also: click the bar)
+WAYDIVE_DRY_RUN=1 waydive-voice          # tools see the desktop but change nothing
 ```
 
-Log: `~/.local/state/waydive-voice/log.txt` (local only). Audio is never
-saved or sent; the transcript and what the tools read go to Claude.
+Logs stay local: `~/.local/state/waydive-voice/log.txt` and `shell.log`.
+Audio is never saved or sent; the transcript and what the tools read go to Claude.
 
-### Checked (21. 12., offscreen window, no microphone)
+### Checked (21. 12.)
 
-* `--say` → Haiku → answer in 0.9 s; with a waydive tool (`list_apps`, dry
-  run) 1.9 s, tool call and result shown in the log.
-* Empty or silent audio reports "Přepis je prázdný"; 12 unit tests
-  (`python3 -m unittest voice/test_voice_core.py`).
-* Microphone path with a fake `pw-record` (silence, a tone, silence, raw
-  s16 in real time): the endpointer ended the recording and the audio reached
-  the transcriber (a tone gives an empty transcript, as it should).
-* Stop during a running tool call (stub MCP server whose tool sleeps 60 s):
-  `claude` and the MCP server end, the window is ready again; Stop while
-  transcribing drops the transcript instead of acting on it.
-* Not checked yet: a real microphone and Czech accuracy live, the window on
-  the real desktop (theme, always on top), giving the focus back, `install.sh`
-  and the shortcut.
+* Offscreen: `--say` → Haiku → answer in 0.9–1.9 s; `run_command` (`df -h /home`)
+  and `list_apps` in one task; Stop during a tool call ends `claude` and the
+  MCP server; Stop while transcribing drops the transcript.
+* Presence end to end with a stub server: `go` after the flight (0.5 s),
+  pause → the click waits → Pokračovat → `go`; Stop while paused → `cancel`,
+  nothing done.
+* Microphone path with a fake `pw-record`; TTS round trip through whisper.
+* Layer-shell bar and overlays in an isolated nested KWin with two outputs.
+* Unit tests: voice_core 13, cursor_path 6, input_watch 5, shell 5; Rust 88.
+* Not checked live yet: the bar and cursor on Adam's real desktop, a real
+  microphone and Czech accuracy, the KDE shortcut, `install.sh` from scratch.
 * All waydive tools are allowed without a step between transcript and action
   (waydive still asks for risky ones); a misheard sentence runs as heard.
 

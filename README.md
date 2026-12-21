@@ -224,12 +224,13 @@ refuses to click when someone else moves the mouse.
   Code; the hand-on-the-mouse check. 83 unit tests need no desktop. Details:
   [docs/live-tests.md](docs/live-tests.md).
 
-## Voice window (MVP, not verified live)
+## Voice bar (not verified live)
 
-`voice/waydive-voice` opens a small window you talk to: PipeWire audio,
-faster-whisper on this machine, Claude Haiku (your Claude Code login) with
-only the waydive tools. It shows the transcript, every action and a Stop
-button; `--toggle` is meant for a KDE shortcut. See
+`voice/waydive-voice` shows a bar at the top of the screen you talk to
+(like Skydive on the Mac): local speech recognition (faster-whisper),
+Claude Haiku with only the waydive tools and a restricted terminal tool,
+a visible Waydive cursor that flies to each click, spoken answers (piper,
+local), and it pauses the moment you move the mouse or type. See
 [docs/voice.md](docs/voice.md).
 
 ## Benchmark

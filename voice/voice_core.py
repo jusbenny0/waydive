@@ -148,6 +148,8 @@ def _short(v, n: int = 60) -> str:
 
 def describe_tool(name: str, inp: dict) -> str:
     name = name.removeprefix("mcp__waydive__")
+    if name == "mcp__waydive-shell__run_command":
+        return f"$ {_short(inp.get('command', ''), 60)}"
     if name in ("click", "click_in_screenshot"):
         if inp.get("element") is not None:
             what = f"[{inp['element']}]"

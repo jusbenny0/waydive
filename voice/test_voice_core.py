@@ -105,5 +105,10 @@ class Events(unittest.TestCase):
         self.assertEqual(vc.describe_event(o)[0].kind, "error")
 
 
+class Shell(unittest.TestCase):
+    def test_shell_tool_line(self):
+        self.assertEqual(vc.describe_tool("mcp__waydive-shell__run_command", {"command": "df -h /home"}), "$ df -h /home")
+
+
 if __name__ == "__main__":
     unittest.main()
