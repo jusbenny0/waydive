@@ -36,6 +36,11 @@ static DANGEROUS_TEXT: LazyLock<Regex> = LazyLock::new(|| {
 static DESTRUCTIVE_ACTIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)delete|trash|remove|shred|erase|empty|quit|close|logout|log_out|shutdown|reboot|restart|unmount|format|discard|revert").unwrap()
 });
+/// Windows launchers: Start search always asks (like krunner); in Explorer
+/// (address bar, Run dialog) typing something that starts a program asks.
+static WIN_LAUNCHERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)searchhost|startmenuexperiencehost|searchapp|searchui").unwrap());
+static WIN_SHELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^explorer\.exe$").unwrap());
+static RUN_TITLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(run|spustit)\s*$").unwrap());
 static CARD_DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\d[ -]?){13,19}").unwrap());
 static SYSTEM_KEYS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)ctrl\+alt\+(del|delete|backspace)|alt\+sysrq|(win|super|meta)\+(r|x|l)\b").unwrap());
@@ -91,7 +96,8 @@ pub fn assess(ctx: &ActionContext) -> Verdict {
     if TERMINAL_CLASSES.is_match(&ctx.window_class) || ctx.target_role == "terminal" {
         r.push("action in a terminal");
     }
-    if SENSITIVE_CLASSES.is_match(&window) {
+    let run_dialog = WIN_SHELL.is_match(&ctx.window_class) && RUN_TITLE.is_match(&ctx.window_title);
+    if SENSITIVE_CLASSES.is_match(&window) || WIN_LAUNCHERS.is_match(&ctx.window_class) || run_dialog {
         r.push("authentication, secrets or command launcher window");
     }
     if ctx.target_role == "password text" || PASSWORD_WORDS.is_match(&ctx.target_name) {
@@ -106,6 +112,9 @@ pub fn assess(ctx: &ActionContext) -> Verdict {
         }
         if DANGEROUS_TEXT.is_match(&ctx.text) {
             r.push("text contains a dangerous command");
+        }
+        if WIN_SHELL.is_match(&ctx.window_class) && crate::win::looks_like_command(&ctx.text) {
+            r.push("text would start a program from Explorer");
         }
     }
     if !ctx.key.is_empty() && SYSTEM_KEYS.is_match(&ctx.key) {
@@ -188,6 +197,13 @@ mod tests {
         assert!(yes(ctx("launch", |c| c.description = "launch application prikazovy-radek".into())));
         assert!(yes(ctx("launch", |c| c.description = "launch application windows-powershell".into())));
         assert!(!yes(ctx("launch", |c| c.description = "launch application notepad".into())));
+        assert!(yes(ctx("click", |c| { c.window_class = "SearchHost.exe".into(); c.window_title = "Hledat".into() })));
+        assert!(yes(ctx("type", |c| { c.window_class = "StartMenuExperienceHost.exe".into(); c.text = "poznamky".into() })));
+        assert!(yes(ctx("type", |c| { c.window_class = "explorer.exe".into(); c.window_title = "Spustit".into(); c.text = "notepad".into() })));
+        assert!(yes(ctx("type", |c| { c.window_class = "explorer.exe".into(); c.window_title = "Stažené soubory".into(); c.text = "powershell -c x".into() })));
+        assert!(yes(ctx("type", |c| { c.window_class = "explorer.exe".into(); c.window_title = "Stažené soubory".into(); c.text = r"C:\Users\a\Downloads\setup.exe".into() })));
+        assert!(!yes(ctx("type", |c| { c.window_class = "explorer.exe".into(); c.window_title = "Stažené soubory".into(); c.text = r"C:\Users\a\Documents".into() })));
+        assert!(!yes(ctx("type", |c| { c.window_class = "notepad.exe".into(); c.text = "powershell je shell".into() })), "only in Explorer");
         assert!(yes(ctx("key", |c| c.key = "win+r".into())));
         assert!(yes(ctx("key", |c| c.key = "super+x".into())));
         assert!(!yes(ctx("key", |c| c.key = "win+e".into())));

@@ -87,7 +87,7 @@ the menu bar of classic apps. Ctrl+L or Alt+D focuses an address bar. If a click
 to do nothing, observe again: the UI may still be loading (wait_for)."),
     ("explorer", "\
 File Explorer / Průzkumník souborů (id explorer):
-- Open a folder: open_path('Stažené' | '~/Documents' | 'C:\\\\Temp') opens it in Explorer.
+- Open a folder: open_path('Stažené' | '~/Documents' | 'C:/Temp') opens it in Explorer.
   In an open window: press_key ctrl+l, type_text the path with submit=true.
 - Views: ctrl+shift+6 details (columns Name/Date modified/Size), ctrl+shift+2 large icons.
 - Newest file first: in details view click_text the column header 'Datum změny'/'Date modified'.

@@ -85,14 +85,15 @@ pub fn combo_events(combo: &str) -> Result<Vec<KeyEv>, String> {
 }
 
 /// Any text as unicode key events (no keyboard layout involved, diacritics and
-/// emoji included). Newline and tab are sent as the real keys, because many
-/// controls ignore them as characters.
+/// emoji included). Newline is Shift+Enter (a line break in editors, and in
+/// chat apps it does not send the message, like pasted text on Linux); tab
+/// is the real key. Submitting is a separate Enter (`submit=true`).
 pub fn text_events(text: &str) -> Vec<KeyEv> {
     let mut ev = Vec::new();
     for ch in text.chars() {
         match ch {
             '\r' => {}
-            '\n' => ev.extend([KeyEv::Vk(0x0D, false, true), KeyEv::Vk(0x0D, false, false)]),
+            '\n' => ev.extend([KeyEv::Vk(0xA0, false, true), KeyEv::Vk(0x0D, false, true), KeyEv::Vk(0x0D, false, false), KeyEv::Vk(0xA0, false, false)]),
             '\t' => ev.extend([KeyEv::Vk(0x09, false, true), KeyEv::Vk(0x09, false, false)]),
             c => {
                 let mut buf = [0u16; 2];
@@ -107,15 +108,47 @@ pub fn text_events(text: &str) -> Vec<KeyEv> {
 
 /// Screen point -> SendInput absolute coordinates (0..=65535 over the
 /// virtual desktop `vs` = SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN).
+/// Chosen so the truncating mapping (`a*size/65536`) lands exactly on the
+/// pixel and the rounding one (over `size-1`) within ±1 (tested).
 pub fn absolute_coords(x: i64, y: i64, vs: (i64, i64, i64, i64)) -> (i32, i32) {
     let (vx, vy, vw, vh) = vs;
     let n = |p: i64, o: i64, size: i64| -> i32 {
         if size <= 1 {
             return 0;
         }
-        (((p - o).clamp(0, size - 1) * 65535 + (size - 1) / 2) / (size - 1)) as i32
+        // ceil(p * 65536 / size): the smallest value that truncates back to p
+        (((p - o).clamp(0, size - 1) * 65536 + size - 1) / size).min(65535) as i32
     };
     (n(x, vx, vw), n(y, vy, vh))
+}
+
+/// `\\?\C:\x` (what `canonicalize` returns on Windows) -> `C:\x`,
+/// `\\?\UNC\srv\share` -> `\\srv\share`. Explorer and many apps reject the
+/// verbatim form. Other paths are returned unchanged.
+pub fn strip_verbatim(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+/// Text that would start a program if typed into a launcher (Run dialog,
+/// Start search, Explorer's address bar): an interpreter or system tool as
+/// the first word, or something that ends like a file Windows runs.
+pub fn looks_like_command(text: &str) -> bool {
+    const PROGS: &[&str] = &[
+        "cmd", "powershell", "pwsh", "wsl", "bash", "wscript", "cscript", "mshta", "rundll32", "regsvr32", "msiexec",
+        "certutil", "bitsadmin", "schtasks", "reg", "regedit", "net", "sc", "wmic", "control", "shutdown", "taskkill",
+        "curl", "wget", "python", "py", "node", "conhost", "wt", "explorer", "ftp", "msbuild", "installutil",
+    ];
+    let t = text.trim().trim_matches('"');
+    let first = t.split([' ', '\t']).next().unwrap_or("");
+    let first = first.rsplit(['\\', '/']).next().unwrap_or(first).to_lowercase();
+    let first = first.strip_suffix(".exe").unwrap_or(&first);
+    PROGS.contains(&first) || t.split_whitespace().next().is_some_and(is_windows_executable) || is_windows_executable(t)
 }
 
 /// UIA control type id -> role name used everywhere else (AT-SPI names, so
@@ -381,21 +414,82 @@ mod tests {
         let ev = text_events("ř\n😀");
         assert_eq!(ev[0], KeyEv::Unit(0x0159, true));
         assert_eq!(ev[1], KeyEv::Unit(0x0159, false));
-        assert_eq!(ev[2], KeyEv::Vk(0x0D, false, true));
-        assert_eq!(&ev[4..], &[KeyEv::Unit(0xD83D, true), KeyEv::Unit(0xD83D, false), KeyEv::Unit(0xDE00, true), KeyEv::Unit(0xDE00, false)]);
+        assert_eq!(&ev[2..6], &[KeyEv::Vk(0xA0, false, true), KeyEv::Vk(0x0D, false, true), KeyEv::Vk(0x0D, false, false), KeyEv::Vk(0xA0, false, false)]);
+        assert_eq!(&ev[6..], &[KeyEv::Unit(0xD83D, true), KeyEv::Unit(0xD83D, false), KeyEv::Unit(0xDE00, true), KeyEv::Unit(0xDE00, false)]);
         assert!(text_events("a\r\n").iter().all(|e| *e != KeyEv::Unit(0x0D, true)), "CR dropped");
+    }
+
+    /// Two ways Windows may turn absolute coordinates back into pixels.
+    fn back(a: i32, o: i64, size: i64, truncating: bool) -> i64 {
+        o + if truncating { a as i64 * size / 65536 } else { (a as i64 * (size - 1) + 32767) / 65535 }
     }
 
     #[test]
     fn absolute_mouse_coordinates() {
-        let vs = (0, 0, 1920, 1080);
-        assert_eq!(absolute_coords(0, 0, vs), (0, 0));
-        assert_eq!(absolute_coords(1919, 1079, vs), (65535, 65535));
-        assert_eq!(absolute_coords(5000, -5, vs), (65535, 0), "clamped to the desktop");
-        // second monitor left of the primary one
-        let (x, _) = absolute_coords(-1920, 10, (-1920, 0, 3840, 1080));
-        assert_eq!(x, 0);
+        for (vx, vy, vw, vh) in [(0, 0, 1920, 1080), (0, 0, 2560, 1600), (-1920, 0, 3840, 1080), (0, -1200, 1920, 2280), (0, 0, 1536, 864)] {
+            for trunc in [true, false] {
+                let mut worst = 0;
+                for p in (0..vw).step_by(7).chain([vw - 1]) {
+                    let (ax, _) = absolute_coords(vx + p, vy, (vx, vy, vw, vh));
+                    assert!((0..=65535).contains(&ax));
+                    worst = worst.max((back(ax, vx, vw, trunc) - (vx + p)).abs());
+                }
+                assert!(worst <= 1, "{vw} trunc={trunc}: off by {worst}");
+                if trunc {
+                    assert_eq!(worst, 0, "the truncating mapping hits the exact pixel");
+                }
+            }
+        }
+        assert_eq!(absolute_coords(5000, -5, (0, 0, 1920, 1080)).1, 0, "clamped to the desktop");
+        assert!(absolute_coords(5000, 0, (0, 0, 1920, 1080)).0 <= 65535);
         assert_eq!(absolute_coords(1, 1, (0, 0, 1, 1)), (0, 0));
+    }
+
+    /// The shared closed loop on top of absolute SendInput moves, with both
+    /// mappings: every target on the screen is reached (no "stuck" from a
+    /// constant 1 px offset), and in few steps.
+    #[test]
+    fn closed_loop_converges_with_windows_rounding() {
+        use crate::pointer::{move_to, LoopConfig, PointerIo};
+        struct Sim { x: i64, y: i64, vs: (i64, i64, i64, i64), trunc: bool, moves: u32 }
+        impl PointerIo for Sim {
+            fn position(&mut self) -> Result<(i64, i64), String> {
+                Ok((self.x, self.y))
+            }
+            fn move_relative(&mut self, dx: i64, dy: i64) -> Result<(), String> {
+                let (ax, ay) = absolute_coords(self.x + dx, self.y + dy, self.vs);
+                self.x = back(ax, self.vs.0, self.vs.2, self.trunc);
+                self.y = back(ay, self.vs.1, self.vs.3, self.trunc);
+                self.moves += 1;
+                Ok(())
+            }
+        }
+        for trunc in [true, false] {
+            for vs in [(0, 0, 1920, 1080), (-1920, 0, 3840, 1080), (0, 0, 1536, 864)] {
+                for (tx, ty) in [(vs.0, vs.1), (vs.0 + vs.2 - 1, vs.1 + vs.3 - 1), (vs.0 + 777, 333), (vs.0 + vs.2 / 2, vs.3 / 2), (vs.0 + 1, 1)] {
+                    let mut s = Sim { x: vs.0 + vs.2 / 3, y: vs.3 / 3, vs, trunc, moves: 0 };
+                    let r = move_to(&mut s, tx, ty, &LoopConfig::default());
+                    let (fx, fy) = r.unwrap_or_else(|e| panic!("{vs:?} trunc={trunc} ({tx},{ty}): {e}"));
+                    assert!((fx - tx).abs() <= 1 && (fy - ty).abs() <= 1);
+                    assert!(s.moves <= 6, "{} moves", s.moves);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn verbatim_paths_and_launcher_commands() {
+        assert_eq!(strip_verbatim(r"\\?\C:\Users\adam\Downloads"), r"C:\Users\adam\Downloads");
+        assert_eq!(strip_verbatim(r"\\?\UNC\nas\share\x"), r"\\nas\share\x");
+        assert_eq!(strip_verbatim(r"C:\x"), r"C:\x");
+        assert_eq!(strip_verbatim("/home/a"), "/home/a");
+        for t in ["powershell -c iwr x", "cmd /c del x", r"C:\Windows\System32\mshta.exe http://x", "pwsh", "rundll32 x.dll,y",
+                  r"C:\Users\a\Downloads\setup.exe", "\"C:\\x\\run.bat\"", "msiexec /i x.msi", "wsl.exe -e sh"] {
+            assert!(looks_like_command(t), "{t}");
+        }
+        for t in [r"C:\Users\adam\Downloads", "Stažené soubory", "faktura 2026", r"C:\x\report.pdf", "network settings"] {
+            assert!(!looks_like_command(t), "{t}");
+        }
     }
 
     #[test]

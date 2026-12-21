@@ -36,7 +36,7 @@ pub fn user_dirs() -> Vec<(String, String)> {
     #[cfg(target_os = "linux")]
     return crate::apps::user_dirs();
     #[cfg(windows)]
-    return waydive_core::win::known_folders(&home());
+    return crate::win::apps::user_dirs(&home());
 }
 
 pub fn home() -> String {

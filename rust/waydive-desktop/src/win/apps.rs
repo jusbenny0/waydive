@@ -64,3 +64,37 @@ pub fn target_of(id: &str) -> Option<String> {
     }
     BUILTIN_APPS.iter().find(|(i, _, _)| *i == id).map(|(_, t, _)| t.to_string())
 }
+
+/// User folders as (key, path) from the shell's known folders, so folders
+/// redirected to OneDrive (Documents, Desktop, Pictures) are found; the
+/// default paths under the profile are the fallback.
+pub fn user_dirs(home: &str) -> Vec<(String, String)> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{
+        SHGetKnownFolderPath, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos,
+        KF_FLAG_DEFAULT,
+    };
+    let fallback = waydive_core::win::known_folders(home);
+    let ids = [
+        ("DESKTOP", FOLDERID_Desktop),
+        ("DOWNLOAD", FOLDERID_Downloads),
+        ("DOCUMENTS", FOLDERID_Documents),
+        ("PICTURES", FOLDERID_Pictures),
+        ("MUSIC", FOLDERID_Music),
+        ("VIDEOS", FOLDERID_Videos),
+    ];
+    ids.iter()
+        .map(|(key, id)| {
+            let known = unsafe {
+                SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(|p| {
+                    let s = p.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(p.0 as *const _));
+                    s
+                })
+            };
+            let path = known.filter(|s| !s.is_empty()).or_else(|| fallback.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()));
+            (key.to_string(), path.unwrap_or_default())
+        })
+        .filter(|(_, p)| !p.is_empty())
+        .collect()
+}

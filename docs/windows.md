@@ -2,7 +2,9 @@
 
 Status 21. 12. 2026: the Windows backend is written and **type-checks**
 (`cargo check --target x86_64-pc-windows-gnu`, all crates, tests and
-examples), but it has **never been linked or run on Windows**. Everything
+examples; done on Linux with the official rustc 1.100.1 and its
+windows-gnu std, with `rustup` it is `rustup target add
+x86_64-pc-windows-gnu`), but it has **never been linked or run on Windows**. Everything
 below marked "not verified" is what the first run on a real Windows has to
 show. The shared core (safety rules, key mapping, UIA role mapping, text
 input plan, app ids) is unit tested on Linux.
@@ -16,13 +18,13 @@ input plan, app ids) is unit tested on Linux.
 | Focus, insert text | AT-SPI | UIA `SetFocus`, `ValuePattern.SetValue` (only into an empty field) |
 | Pointer | uinput, closed loop | `SendInput` absolute moves, same closed loop (`GetCursorPos`) |
 | Keys | uinput | `SendInput` virtual keys |
-| Text | AT-SPI insert, uinput keys, clipboard paste | unicode key events (`KEYEVENTF_UNICODE`): any language, no clipboard |
+| Text | AT-SPI insert, uinput keys, clipboard paste | unicode key events (`KEYEVENTF_UNICODE`): any language, no clipboard; a newline is Shift+Enter (does not send in chat apps) |
 | Windows | kdotool (KWin) | `GetForegroundWindow`, `EnumWindows`, `SetForegroundWindow` |
 | Popup menus | separate AT-SPI toplevels | top-level windows of class `#32768` of the same process |
 | Screenshot | Spectacle | GDI `BitBlt` of the window rectangle |
 | Confirmation | zenity, default Deny, 60 s timeout = Deny | system message box (`WTSSendMessageW`), default No, 60 s timeout = No |
 | Apps | `.desktop` files | Start-menu shortcuts + notepad, explorer, settings, calculator, paint |
-| User folders | `user-dirs.dirs` | `%USERPROFILE%\Downloads` etc. ("Stažené" works too) |
+| User folders | `user-dirs.dirs` | shell known folders (also when redirected to OneDrive), fallback `%USERPROFILE%\Downloads` etc.; "Stažené" works too |
 | Audit log | `~/.local/state/waydive` | `%LOCALAPPDATA%\waydive` |
 | Menu actions (`app_actions`) | KDE apps over D-Bus | not available (the tool says so) |
 | Benchmark (`waydive bench`) | KDE apps | not available |
@@ -36,7 +38,11 @@ terminals (`cmd.exe`, PowerShell, `pwsh`, Windows Terminal, `conhost`, WSL)
 ask before any typing; sign-in, UAC and Windows Security windows, `regedit`,
 `mmc` ask before anything; typed text with `del /s`, `rd /s`, `format c:`,
 `Remove-Item -Recurse`, `reg delete`, `iwr … | iex`, `Set-ExecutionPolicy`,
-`Start-Process -Verb RunAs` asks; `win+r`, `win+x`, `win+l` ask. `open_path`
+`Start-Process -Verb RunAs` asks; `win+r`, `win+x`, `win+l` ask. Launchers:
+anything in Start search and in the Run dialog asks; in Explorer, typing
+text that would start a program (an interpreter such as `powershell`,
+`mshta`, `rundll32` as the first word, or a path ending in `.exe`, `.bat` …)
+into the address bar asks. `open_path`
 refuses files Windows would run (`.exe`, `.bat`, `.ps1`, `.lnk`, `.msi` …).
 `launch_app` starts only ids from `list_apps`, through the shell, so no
 command line is ever built from model output.

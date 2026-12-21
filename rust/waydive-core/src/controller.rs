@@ -513,12 +513,13 @@ impl<P: Platform> Controller<P> {
         }
         let t0 = Instant::now();
         let mut st = self.exclusive()?;
-        let desc = format!("open {}", p.display());
+        let shown = crate::win::strip_verbatim(&p.to_string_lossy());
+        let desc = format!("open {shown}");
         self.guard(&ActionContext::new("launch", &desc))?;
         if let Some(o) = self.dry("open", t0, &desc, json!({})) {
             return Ok(o);
         }
-        st.platform.open(&p.to_string_lossy())?;
+        st.platform.open(&shown)?;
         Ok(self.done("open", t0, desc, json!({})))
     }
 
@@ -547,7 +548,7 @@ fn home_dir() -> std::path::PathBuf {
 }
 
 fn expand_home(path: &str) -> std::path::PathBuf {
-    match path.strip_prefix("~/") {
+    match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         Some(rest) => home_dir().join(rest),
         None if path == "~" => home_dir(),
         None => path.into(),

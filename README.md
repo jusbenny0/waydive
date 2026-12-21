@@ -232,7 +232,7 @@ pointer that refuses to click when someone else moves the mouse.
   windows.
 * Not yet passed live: popup menus (fixed, rerun pending), clipboard restore
   after paste, System Settings search, `waydive mcp` registered in Claude Code,
-  `waydive run` with a local model, the hand-on-the-mouse check. 82 unit tests
+  `waydive run` with a local model, the hand-on-the-mouse check. 94 unit tests
   need no desktop. Details: [docs/live-tests.md](docs/live-tests.md).
 
 ## Benchmark

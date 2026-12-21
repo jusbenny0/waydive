@@ -228,7 +228,7 @@ výše, vidí vyskakovací menu a odmítne kliknout, když myší hýbe někdo j
 * Živě zatím neprošlo: vyskakovací menu (opraveno, čeká na nový běh), vrácení
   schránky po vložení, hledání v Nastavení, `waydive mcp` zaregistrovaný v
   Claude Code, `waydive run` s lokálním modelem, kontrola ruky na myši.
-  82 jednotkových testů plochu nepotřebuje. Podrobnosti:
+  94 jednotkových testů plochu nepotřebuje. Podrobnosti:
   [docs/live-tests.md](docs/live-tests.md).
 
 ## Benchmark
