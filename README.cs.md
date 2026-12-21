@@ -165,6 +165,22 @@ ikona v liště, vrátí její okno přes D-Bus. Prompt MCP `do` (v Claude Code 
 jednu větu do tohoto postupu. Samotné načtení serveru na plochu nesahá;
 přístupnost se zapne při prvním nástroji a po skončení serveru se vrátí.
 
+### Na Windows (napsáno, zatím nespuštěno)
+
+Binárka v Rustu se sestaví i pro Windows 10/11 se stejnými 17 nástroji MCP:
+UI Automation místo AT-SPI, `SendInput` místo uinput, systémové okno pro
+potvrzení (výchozí Ne, vypršení času = Ne) a bezpečnostní pravidla pro Windows
+(PowerShell/cmd, okna UAC a přihlášení, `del /s`, `Remove-Item -Recurse` …).
+Z Linuxu projde typovou kontrolou, ale **na Windows ještě neběžela**. V PowerShellu:
+
+```powershell
+cd waydive\rust; cargo build --release
+claude mcp add --scope user waydive -- "$PWD\target\release\waydive.exe" mcp
+```
+
+Instalace, rozdíly a co ověřit při prvním spuštění:
+[docs/windows.md](docs/windows.md).
+
 ### S Claude Code (Python)
 
 ```bash
