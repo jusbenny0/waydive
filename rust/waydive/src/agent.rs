@@ -85,6 +85,7 @@ pub fn fit_capture(cap: Capture, target: Option<(u32, u32)>, max_side: u32) -> R
 pub fn run_task<P: Platform>(desk: &Controller<P>, decider: &mut dyn Decider, task: &str, mode: Mode, max_steps: u32, settle: Duration) -> RunResult {
     let mut res = RunResult { task: task.into(), ..Default::default() };
     let mut history: Vec<String> = Vec::new();
+    let mut prev_raw: Option<String> = None;
     for i in 1..=max_steps {
         let t = Instant::now();
         let obs = match mode {
@@ -126,11 +127,9 @@ pub fn run_task<P: Platform>(desk: &Controller<P>, decider: &mut dyn Decider, ta
         };
         let act_s = t.elapsed().as_secs_f64();
         // Live 21. 12.: a 4B model clicked the same label 7 times. Say so.
-        let detail = if res.steps.last().is_some_and(|p| p.detail == detail) {
-            format!("{detail} [same as the previous step and nothing changed: do something else]")
-        } else {
-            detail
-        };
+        let repeated = prev_raw.as_deref() == Some(detail.as_str());
+        prev_raw = Some(detail.clone());
+        let detail = if repeated { format!("{detail} [same result as the previous step: if the screen did not change, do something else]") } else { detail };
         history.push(format!("{} -> {detail}", describe(a)));
         res.steps.push(Step { index: i, action: describe(a), observe_s, decide_s: dec.seconds, act_s, detail });
         std::thread::sleep(settle); // let the UI settle
@@ -187,10 +186,11 @@ mod tests {
         let fake = Fake::new("org.kde.dolphin", vec![node(1, "label", "projekty (Folder)", (10.0, 10.0, 80.0, 30.0), &[])]);
         let desk = Controller::new(fake.clone(), Box::new(Answer(false, Arc::new(Mutex::new(0)))), Box::new(MemoryAudit::default()), false);
         let click = Action { element: Some(1), ..act("click") };
-        let mut s = Script(vec![click.clone(), click.clone(), act("done")], vec![]);
-        let r = run_task(&desk, &mut s, "open projekty", Mode::Tree, 4, Duration::ZERO);
-        assert!(!r.steps[0].detail.contains("same as the previous"));
-        assert!(r.steps[1].detail.contains("same as the previous step"), "{}", r.steps[1].detail);
+        let mut s = Script(vec![click.clone(), click.clone(), click.clone(), act("done")], vec![]);
+        let r = run_task(&desk, &mut s, "open projekty", Mode::Tree, 5, Duration::ZERO);
+        assert!(!r.steps[0].detail.contains("same result"));
+        assert!(r.steps[1].detail.contains("same result as the previous step"), "{}", r.steps[1].detail);
+        assert!(r.steps[2].detail.contains("same result as the previous step"), "third repeat: {}", r.steps[2].detail);
         assert!(s.1[2].contains("do something else"), "{:?}", s.1);
     }
 

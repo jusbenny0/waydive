@@ -98,10 +98,14 @@ popup)  # context menu appears first in observe; screenshot to compare positions
     # and off again could make Qt drop the menu's accessible (6th run: no popup
     # among the toplevels after the server had switched the bus off).
     busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true; sleep 1
-    mcp '{"name":"observe","arguments":{"max_elements":3}}' '{"name":"click","arguments":{"element":1,"button":"right"}}' '{"name":"observe","arguments":{}}' '{"name":"observe","arguments":{}}' > "$OUT/popup.txt" 2>&1
+    # WAYDIVE_DEBUG_MENUS: the server prints the menus its event watch saw
+    # (role, states, extents) on stderr, which ends up at the end of popup.txt
+    WAYDIVE_DEBUG_MENUS=1 mcp '{"name":"observe","arguments":{"max_elements":3}}' '{"name":"click","arguments":{"element":1,"button":"right"}}' '{"name":"observe","arguments":{}}' '{"name":"observe","arguments":{}}' > "$OUT/popup.txt" 2>&1
     # whole laptop screen (the window screenshot leaves popups out): is a menu open at all?
     spectacle -b -n -m -o "$OUT/popup-monitor.png" >/dev/null 2>&1
-    "$TOPS" > "$OUT/popup-toplevels.txt" 2>&1          # while the menu is still open
+    # app children only: a new process starts its own event watch after the
+    # menu opened, so it cannot list the menu (see the menuwatch lines in popup.txt)
+    "$TOPS" > "$OUT/popup-toplevels.txt" 2>&1
     mcp '{"name":"screenshot","arguments":{}}' >> "$OUT/popup.txt" 2>&1   # (the screenshot may close the menu)
     mv -f "$OUT/shot-1.png" "$OUT/popup-shot.png" 2>/dev/null
     if grep -q "^popup open:" "$OUT/popup.txt"; then result popup OK "header present; check popup coordinates in popup.txt vs popup-shot.png"

@@ -117,14 +117,17 @@ laptop screen (`popup-monitor.png`) and keeps the a11y bus on.
 **21. 12. 2026, full run, commit `89646da`**: parity, a11y, pointer, paste,
 say OK, bench 6/6 (settings-search passes). popup MISSING, but
 `popup-monitor.png` shows the open Dolphin context menu: the reader did not
-see it. Cause, reproduced in an isolated session (private D-Bus, virtual
-`kwin_wayland`, a PyQt6 window with a QMenu): Qt leaves popup windows out of
-the application's AT-SPI children, so walking the app never finds them. Fix
+see it. Measured: the menu is not among the application's AT-SPI children
+(live, and in an isolated session: private D-Bus, virtual `kwin_wayland`, a
+PyQt6 window with a QMenu, where it was found only through its `showing`
+event). Fix
 (`MenuWatch` in `atspi_tree.rs`): a thread registers for
 `object:state-changed` events and remembers every shown menu; `observe` adds
-the ones still showing. In the isolated run the watch found the `popup menu`
-(the virtual compositor closed it at once, so not as showing). Not yet
-verified live. Model (separate run): 0/2, the model clicked the same label
+the ones still showing. In the isolated run the watch found the `popup menu`;
+the virtual compositor closed it at once (Qt reported it not visible), so the
+"still showing" half is not verified. Not yet verified live; the popup
+section sets `WAYDIVE_DEBUG_MENUS=1`, so `popup.txt` ends with the watched
+menus (role, states, extents). Model (separate run): 0/2, the model clicked the same label
 7 times and clicked 'Network' instead of switching windows; the agent now
 flags a repeated action with no change and the prompt says how to open
 folders and reach other windows.
