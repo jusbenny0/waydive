@@ -26,7 +26,8 @@ while it runs (about 2 minutes without `model`).
 | # | Section | What is checked | Pass when |
 |---|---|---|---|
 | 1 | parity | Rust `observe` (via `waydive mcp`, dry run) vs Python `Desktop.observe()` on the same Dolphin window | `parity.diff` empty |
-| 2 | popup | Right click on the first folder in Dolphin opens the context menu; `observe` lists it first; toplevels of the app dumped to `popup-toplevels.txt`; screenshot saved | header `popup open: [1]..[n]` present. Then by eye: are the `@(x,y)` of the menu items on the menu in `shot-1.png`? If yes, popup elements may get pointer clicks (remove the AT-SPI-only rule in `controller.rs`, `in_popup`). If the header is missing, note the menu's real AT-SPI role and add it to `POPUP_ROLES` |
+| 2 | popup | Right click on the first folder in Dolphin opens the context menu; `observe` lists it first; toplevels of the app dumped to `popup-toplevels.txt`; screenshot saved | header `popup open: [1]..[n]` present. Then by eye: are the `@(x,y)` of the menu items on the menu in `popup-shot.png`? If yes, popup elements may get pointer clicks (remove the AT-SPI-only rule in `controller.rs`, `in_popup`). If the header is missing, note the menu's real AT-SPI role and add it to `POPUP_ROLES` |
+| 2b | settings (diagnostic, not in the default run) | System Settings opens, `mouse` is typed into the focused search field, `examples/snapshot --fields` prints each field's AT-SPI character count, text by count and text to the end, before and after | a field line contains `mouse`; else the probe shows whether the text is there but the count is 0, or the text never arrived (then see `settings-shot.png`) |
 | 3 | a11y | Accessibility switch after the server ends by stdin close and by SIGTERM | both equal the value before the test |
 | 4 | pointer | Closed-loop uinput pointer to 5 targets on eDP-1 (logical 1536×864), including corners | each target within ±1 px, ≤ 110 ms; (1530,860) near the edge does not hang |
 | 5 | paste | `dolphin-paste-path` pastes a path into Dolphin's location bar; clipboard marker restored | task ✓ and clipboard back to `waydive-clipboard-marker` |
@@ -84,6 +85,16 @@ Menu key opened no menu at all (screenshot and toplevel dump show none), so
 the section now right-clicks the first folder. settings-search: the field
 'Search' was focused, its text stayed empty after AT-SPI insert and keys;
 `7c5f18a` adds a real click into the field (not in this run).
+
+**21. 12. 2026, fifth run, commit `7c5f18a`**: parity, a11y, pointer, paste,
+say OK, bench 5/6; the script ran through (a11y after: false). The model
+section is not part of the default run (`--live model`; Ollama with
+`qwen3-vl:4b` is up). popup: still the Menu key (the right-click change came
+in `bc4bbac`, after this run). settings-search: after AT-SPI insert, a real
+click, Ctrl+A and keys the focused field 'Search' still read as empty.
+Suspected: the reader asks for `character_count` characters and the Qt Quick
+field reports 0; the reader now reads to the end when the count is 0. The
+`settings` section checks exactly this.
 
 ## After the run
 - Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.
