@@ -103,7 +103,8 @@ pub fn trigger(run: &mut Runner, pid: u32, action: &str) -> Result<(), String> {
     if !actions.iter().any(|a| a == action) {
         return Err(format!("no action {action:?} in this window (list them with app_actions)"));
     }
-    run(&["busctl", "--user", "call", &name, &format!("{win}/actions/{action}"), "org.qtproject.Qt.QAction", "trigger"]).map(|_| ())
+    // returns at once even when the action opens a dialog (measured: 4 ms)
+    run(&["busctl", "--user", "--timeout=5", "call", &name, &format!("{win}/actions/{action}"), "org.qtproject.Qt.QAction", "trigger"]).map(|_| ())
 }
 
 #[cfg(test)]

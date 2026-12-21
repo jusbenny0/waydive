@@ -351,9 +351,16 @@ pub fn tasks<P: Platform>() -> Vec<Task<P>> {
             check: |l| wait(|| l.desk.observe(400).is_ok_and(|s| s.nodes.iter().any(|n| n.editable && n.text.to_lowercase().contains("mouse"))), Duration::from_secs(3)),
             scripted: |l| {
                 let id = first_editable(&l.desk.observe(400).map_err(|e| e.to_string())?)?;
-                // keys, not AT-SPI insert: the Qt Quick search field may accept an
-                // insert without showing it (live 21. 12.: typed, but not found)
-                l.desk.type_text("mouse", Some(id), false, "keys").map(|_| ()).map_err(|e| e.to_string())
+                l.desk.type_text("mouse", Some(id), false, "auto").map_err(|e| e.to_string())?;
+                // Live 21. 12.: typed, but the check did not find the text (cause
+                // unknown, maybe interference). If the field still lacks it, type
+                // with keys once more into the same (now focused) field.
+                let has = |l: &mut Live<P>| l.desk.observe(400).is_ok_and(|s| s.nodes.iter().any(|n| n.editable && n.text.to_lowercase().contains("mouse")));
+                if !wait(|| has(l), Duration::from_secs(1)) {
+                    let id = first_editable(&l.desk.observe(400).map_err(|e| e.to_string())?)?;
+                    l.desk.type_text("mouse", Some(id), false, "keys").map_err(|e| e.to_string())?;
+                }
+                Ok(())
             },
             requires: &["systemsettings"],
         },

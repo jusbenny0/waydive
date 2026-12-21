@@ -21,7 +21,7 @@ Runtime tools, as for Python except ydotool: `kdotool`, `spectacle`,
 
 | Command | What it does |
 |---|---|
-| `waydive mcp` | MCP server for Claude Code over stdio: 15 tools (10 low-level as in Python + `list_apps`, `find`, `click_text`, `wait_for`, `guide`) and the prompt `do`. `WAYDIVE_DRY_RUN=1`: sees the desktop, changes nothing |
+| `waydive mcp` | MCP server for Claude Code over stdio: 17 tools (10 low-level as in Python + `list_apps`, `find`, `click_text`, `wait_for`, `app_actions`, `app_action`, `guide`) and the prompt `do`. `WAYDIVE_DRY_RUN=1`: sees the desktop, changes nothing |
 | `waydive apps [query]` | installed apps and user folders, as `list_apps` sees them (touches nothing) |
 | `waydive run "task"` | one task with a local model (Ollama by default; only `http://` on this machine is accepted). `--mode tree\|vision`, `--profile qwen-vl\|ui-tars`, `--dry-run` |
 | `waydive bench check\|synthetic\|tasks\|grounding` | benchmark; nothing touches the desktop without `--live` |
