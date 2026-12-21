@@ -6,6 +6,7 @@
 //! tested with a fake platform. Linux implements it in `waydive-desktop`.
 
 use crate::audit::Audit;
+use crate::presence::{NoPresence, Presence};
 use crate::geometry::Rect;
 use crate::safety::{assess, ActionContext, Verdict};
 use crate::tree::{Node, Snapshot};
@@ -136,6 +137,7 @@ pub struct Controller<P: Platform> {
     state: Mutex<State<P>>,
     confirmer: Box<dyn Confirmer>,
     audit: Box<dyn Audit>,
+    presence: Box<dyn Presence>,
     pub dry_run: bool,
 }
 
@@ -146,7 +148,22 @@ fn q(s: &str) -> String {
 
 impl<P: Platform> Controller<P> {
     pub fn new(platform: P, confirmer: Box<dyn Confirmer>, audit: Box<dyn Audit>, dry_run: bool) -> Self {
-        Self { state: Mutex::new(State { platform, last: None, last_window: None, last_capture: None }), confirmer, audit, dry_run }
+        Self { state: Mutex::new(State { platform, last: None, last_window: None, last_capture: None }), confirmer, audit, presence: Box::new(NoPresence), dry_run }
+    }
+
+    /// Tell a watcher (the voice window) before every input; see [`Presence`].
+    pub fn with_presence(mut self, p: Box<dyn Presence>) -> Self {
+        self.presence = p;
+        self
+    }
+
+    /// After the safety check, before the input (also in a dry run, so the
+    /// watcher can show where it would happen).
+    fn present(&self, kind: &str, at: Option<(i64, i64)>, desc: &str) -> Result<(), Error> {
+        self.presence.before(kind, at, desc).map_err(|r| {
+            self.audit.write("presence_cancel", json!({"kind": kind, "reason": r}));
+            Error::Denied(format!("not done: {r}"))
+        })
     }
 
     /// One action at a time: while an action or its confirmation dialog is
@@ -204,6 +221,7 @@ impl<P: Platform> Controller<P> {
         ctx.window_class = win.wm_class.clone();
         ctx.target_name = name.to_string();
         self.guard(&ctx)?;
+        self.present("app_action", None, &desc)?;
         if let Some(o) = self.dry("app_action", t0, &desc, json!({"action": name})) {
             return Ok(o);
         }
@@ -330,6 +348,10 @@ impl<P: Platform> Controller<P> {
     }
 
     fn guard(&self, ctx: &ActionContext) -> Result<(), Error> {
+        if crate::safety::is_confirmation_dialog(&ctx.window_class, &ctx.window_title) {
+            self.audit.write("refused", json!({"kind": ctx.kind, "reason": "confirmation dialog"}));
+            return Err(Error::Denied("this is a confirmation dialog: only the human answers it".into()));
+        }
         let v = assess(ctx);
         if v.needs_confirmation {
             self.audit.write("confirm_asked", json!({"kind": ctx.kind, "description": ctx.description, "reasons": v.reasons}));
@@ -371,6 +393,7 @@ impl<P: Platform> Controller<P> {
             let (x, y) = node.bbox.center();
             let desc = format!("{prefix}{button} click on {} {} at ({x},{y})", node.role, q(&node.name));
             self.guard(&Self::ctx(&st, "click", &desc, Some(&node), "", ""))?;
+            self.present("click", Some((x, y)), &desc)?;
             if let Some(o) = self.dry("click", t0, &desc, json!({})) {
                 return Ok(o);
             }
@@ -394,6 +417,7 @@ impl<P: Platform> Controller<P> {
             desc += &format!(" (on {} {})", t.role, q(&t.name));
         }
         self.guard(&Self::ctx(&st, "click", &desc, target.as_ref(), "", ""))?;
+        self.present("click", Some((x, y)), &desc)?;
         if let Some(o) = self.dry("click", t0, &desc, json!({})) {
             return Ok(o);
         }
@@ -411,6 +435,7 @@ impl<P: Platform> Controller<P> {
         let place = node.as_ref().map_or("focused widget".to_string(), |n| format!("{} {}", n.role, q(&n.name)));
         let desc = format!("type {} characters into {place}{}", text.chars().count(), if submit { " and press Enter" } else { "" });
         self.guard(&Self::ctx(&st, "type", &desc, target.as_ref(), text, ""))?;
+        self.present("type", target.as_ref().map(|n| n.bbox.center()), &desc)?;
         if let Some(o) = self.dry("type", t0, &desc, json!({"text": text})) {
             return Ok(o);
         }
@@ -449,6 +474,7 @@ impl<P: Platform> Controller<P> {
         let desc = format!("press {combo}");
         let f = Self::focused(&st);
         self.guard(&Self::ctx(&st, "key", &desc, f.as_ref(), "", combo))?;
+        self.present("key", f.as_ref().map(|n| n.bbox.center()), &desc)?;
         if let Some(o) = self.dry("key", t0, &desc, json!({})) {
             return Ok(o);
         }
@@ -472,6 +498,7 @@ impl<P: Platform> Controller<P> {
         let node = node.or_else(|| Self::node_at(&st, x, y));
         let desc = format!("scroll {amount} at ({x},{y})");
         self.guard(&Self::ctx(&st, "scroll", &desc, node.as_ref(), "", ""))?;
+        self.present("scroll", Some((x, y)), &desc)?;
         if let Some(o) = self.dry("scroll", t0, &desc, json!({})) {
             return Ok(o);
         }
@@ -489,6 +516,7 @@ impl<P: Platform> Controller<P> {
         let mut st = self.exclusive()?;
         let desc = format!("launch application {id}");
         self.guard(&ActionContext::new("launch", &desc))?;
+        self.present("launch", None, &desc)?;
         if let Some(o) = self.dry("launch", t0, &desc, json!({})) {
             return Ok(o);
         }
@@ -512,6 +540,7 @@ impl<P: Platform> Controller<P> {
         let mut st = self.exclusive()?;
         let desc = format!("open {}", p.display());
         self.guard(&ActionContext::new("launch", &desc))?;
+        self.present("open", None, &desc)?;
         if let Some(o) = self.dry("open", t0, &desc, json!({})) {
             return Ok(o);
         }
@@ -527,6 +556,7 @@ impl<P: Platform> Controller<P> {
             return Ok(Outcome { ok: false, detail: format!("no window matches {}", q(pattern)), seconds: t0.elapsed().as_secs_f64() });
         };
         let desc = format!("focus window {}", q(pattern));
+        self.present("focus", None, &desc)?;
         if let Some(o) = self.dry("focus", t0, &desc, json!({})) {
             return Ok(o);
         }
@@ -815,5 +845,40 @@ mod tests {
         c.observe(400).unwrap();
         assert!(c.click(Some(1), None, "left", 1).unwrap().ok);
         assert_eq!(*asked.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn presence_is_told_before_input_and_can_cancel() {
+        use crate::presence::Presence;
+        struct Watch(Arc<M<Vec<String>>>, bool);
+        impl Presence for Watch {
+            fn before(&self, kind: &str, at: Option<(i64, i64)>, _: &str) -> Result<(), String> {
+                self.0.lock().unwrap().push(format!("{kind} {at:?}"));
+                if self.1 { Err("the user has the mouse".into()) } else { Ok(()) }
+            }
+        }
+        let (c, fake, _, _) = make("org.kde.dolphin", true, false);
+        let seen = Arc::new(M::new(vec![]));
+        let c = c.with_presence(Box::new(Watch(seen.clone(), false)));
+        c.click(None, Some((5, 6)), "left", 1).unwrap();
+        assert_eq!(seen.lock().unwrap().as_slice(), ["click Some((5, 6))"]);
+        let n = fake.calls().len();
+        let (c2, fake2, _, _) = make("org.kde.dolphin", true, false);
+        let c2 = c2.with_presence(Box::new(Watch(seen.clone(), true)));
+        let e = c2.click(None, Some((5, 6)), "left", 1).unwrap_err();
+        assert!(e.to_string().contains("the user has the mouse"), "{e}");
+        assert!(!fake2.calls().iter().any(|x| x.starts_with("click")), "cancelled click must not happen");
+        assert!(n > 0);
+    }
+
+    #[test]
+    fn never_acts_in_a_confirmation_dialog() {
+        let (c, fake, _, asked) = make("zenity", true, false);
+        c.observe(50).unwrap();
+        let e = c.click(Some(1), None, "left", 1).unwrap_err();
+        assert!(e.to_string().contains("confirmation dialog"), "{e}");
+        assert!(c.key("enter").is_err());
+        assert_eq!(*asked.lock().unwrap(), 0);
+        assert!(!fake.calls().iter().any(|x| x.starts_with("click") || x.starts_with("key") || x.starts_with("action")));
     }
 }

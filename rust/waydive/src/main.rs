@@ -92,7 +92,16 @@ fn mcp_server() -> std::io::Result<()> {
     let mut tools = mcp::Tools::new(Box::new(move || {
         let audit = FileAudit::open(FileAudit::default_dir()).map_err(|e| e.to_string())?;
         let platform = LinuxPlatform::new().map_err(|e| e.to_string())?;
-        Ok(Controller::new(platform, default_confirmer(), Box::new(audit), dry))
+        let c = Controller::new(platform, default_confirmer(), Box::new(audit), dry);
+        // the voice window listens here to animate its cursor and to pause
+        // while the user has the mouse (see voice/ and presence.rs)
+        Ok(match std::env::var_os("WAYDIVE_PRESENCE_SOCK") {
+            Some(p) => c.with_presence(Box::new(waydive_core::presence::SocketPresence {
+                path: p.into(),
+                max_wait: std::time::Duration::from_secs(600),
+            })),
+            None => c,
+        })
     }));
     tools.env = mcp::Env {
         home: waydive_desktop::apps::home(),
