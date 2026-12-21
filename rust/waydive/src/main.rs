@@ -1,20 +1,24 @@
 //! `waydive mcp` (MCP server for Claude Code), `waydive run` (local model),
 //! `waydive bench`, `waydive apps` (installed apps and user folders).
 
+// Parts used only by the Linux-only benchmark.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 mod agent;
+#[cfg(target_os = "linux")]
 mod bench;
 mod mcp;
 mod vlm;
 
 use waydive_core::audit::FileAudit;
 use waydive_core::controller::Controller;
-use waydive_desktop::linux::{default_confirmer, LinuxPlatform};
+use waydive_desktop::desktop::{self, default_confirmer, new_platform};
 
 const USAGE: &str = "\
 usage:
   waydive mcp                      MCP server for Claude Code (stdio)
   waydive apps [query]             installed apps and user folders (touches nothing)
-  waydive bench check|synthetic|tasks|grounding   benchmark (desktop only with --live)
+  waydive bench check|synthetic|tasks|grounding   benchmark (desktop only with --live; Linux)
   waydive run [options] \"task\"     let the local model do one task
       --model M        (default qwen3-vl:4b-instruct-q4_K_M)
       --base-url URL   (default http://127.0.0.1:11434/v1, only this machine)
@@ -71,8 +75,8 @@ fn run_cmd(args: &[String]) -> Result<i32, String> {
     let mode = vlm::Mode::parse(&a.mode)?;
     let mut model = vlm::LocalVlm::new(&a.model, &a.base_url, vlm::Profile::parse(&a.profile)?, mode)?;
     let audit = FileAudit::open(FileAudit::default_dir()).map_err(|e| e.to_string())?;
-    let platform = LinuxPlatform::new().map_err(|e| e.to_string())?;
-    waydive_desktop::atspi_tree::restore_on_sigterm();
+    let platform = new_platform()?;
+    desktop::restore_on_exit();
     let desk = Controller::new(platform, default_confirmer(), Box::new(audit), a.dry_run);
     let res = agent::run_task(&desk, &mut model, &a.task, mode, a.max_steps, std::time::Duration::from_millis(400));
     drop(desk); // restores the accessibility switch
@@ -91,15 +95,15 @@ fn mcp_server() -> std::io::Result<()> {
     let dry = std::env::var("WAYDIVE_DRY_RUN").is_ok_and(|v| v == "1");
     let mut tools = mcp::Tools::new(Box::new(move || {
         let audit = FileAudit::open(FileAudit::default_dir()).map_err(|e| e.to_string())?;
-        let platform = LinuxPlatform::new().map_err(|e| e.to_string())?;
+        let platform = new_platform()?;
         Ok(Controller::new(platform, default_confirmer(), Box::new(audit), dry))
     }));
     tools.env = mcp::Env {
-        home: waydive_desktop::apps::home(),
-        folders: waydive_desktop::apps::user_dirs(),
-        apps: Box::new(waydive_desktop::apps::installed_apps),
+        home: desktop::home(),
+        folders: desktop::user_dirs(),
+        apps: Box::new(desktop::installed_apps),
     };
-    waydive_desktop::atspi_tree::restore_on_sigterm();
+    desktop::restore_on_exit();
     let stdin = std::io::stdin();
     mcp::serve(&mut tools, stdin.lock(), std::io::stdout())
     // dropping `tools` drops the platform, which restores the a11y switch
@@ -111,18 +115,24 @@ fn main() {
         Some("mcp") => mcp_server(),
         Some("apps") => {
             let q = args.get(1).cloned().unwrap_or_default();
-            for a in waydive_desktop::apps::installed_apps().iter().filter(|a| a.matches(&q)) {
+            for a in desktop::installed_apps().iter().filter(|a| a.matches(&q)) {
                 println!("{}", a.line());
             }
-            for (k, v) in waydive_desktop::apps::user_dirs() {
+            for (k, v) in desktop::user_dirs() {
                 println!("folder {}: {v}", k.to_lowercase());
             }
             Ok(())
         }
+        #[cfg(not(target_os = "linux"))]
+        Some("bench") => {
+            eprintln!("waydive bench: the benchmark tasks use KDE apps (Dolphin, Kate, System Settings) and run on Linux only");
+            std::process::exit(2);
+        }
+        #[cfg(target_os = "linux")]
         Some("bench") => match bench::main(&args[1..], || {
             let audit = FileAudit::open(FileAudit::default_dir()).map_err(|e| e.to_string())?;
-            let platform = LinuxPlatform::new().map_err(|e| e.to_string())?;
-            waydive_desktop::atspi_tree::restore_on_sigterm();
+            let platform = new_platform()?;
+            desktop::restore_on_exit();
             Ok(Controller::new(platform, default_confirmer(), Box::new(audit), false))
         }) {
             Ok(code) => std::process::exit(code),

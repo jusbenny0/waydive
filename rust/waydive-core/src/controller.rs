@@ -508,6 +508,9 @@ impl<P: Platform> Controller<P> {
                 return Err(Error::Denied("refusing to open an executable file".into()));
             }
         }
+        if cfg!(windows) && crate::win::is_windows_executable(&p.to_string_lossy()) {
+            return Err(Error::Denied("refusing to open a file Windows would run (.exe, .bat, .ps1, .lnk …)".into()));
+        }
         let t0 = Instant::now();
         let mut st = self.exclusive()?;
         let desc = format!("open {}", p.display());
@@ -539,10 +542,14 @@ fn round3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
+fn home_dir() -> std::path::PathBuf {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from).unwrap_or_default()
+}
+
 fn expand_home(path: &str) -> std::path::PathBuf {
     match path.strip_prefix("~/") {
-        Some(rest) => std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join(rest),
-        None if path == "~" => std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default(),
+        Some(rest) => home_dir().join(rest),
+        None if path == "~" => home_dir(),
         None => path.into(),
     }
 }

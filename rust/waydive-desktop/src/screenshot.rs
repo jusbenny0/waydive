@@ -52,6 +52,7 @@ pub fn resize_png(data: &[u8], target: Option<(u32, u32)>, max_side: Option<u32>
     Ok((out, size, raw))
 }
 
+#[cfg(target_os = "linux")]
 fn spectacle(mode_flag: &str) -> Result<Vec<u8>, String> {
     let dir = std::env::temp_dir().join(format!("waydive-shot-{}-{}", std::process::id(), mode_flag.trim_start_matches('-')));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -67,6 +68,7 @@ fn spectacle(mode_flag: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Capture the active window; `frame` is its KWin frame geometry.
+#[cfg(target_os = "linux")]
 pub fn capture_active_window(frame: Rect, target: Option<(u32, u32)>, max_side: Option<u32>) -> Result<Capture, String> {
     let (png, size, raw_size) = resize_png(&spectacle("-a")?, target, max_side)?;
     check_scale(raw_size, frame, 0.03)?;

@@ -51,10 +51,16 @@ pub struct FileAudit {
 
 impl FileAudit {
     pub fn default_dir() -> PathBuf {
+        if cfg!(windows) {
+            // %LOCALAPPDATA%\waydive (HOME is usually unset on Windows)
+            if let Some(d) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+                return PathBuf::from(d).join("waydive");
+            }
+        }
         let base = std::env::var_os("XDG_STATE_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"));
+            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default()).join(".local/state"));
         base.join("waydive")
     }
 

@@ -11,7 +11,7 @@ use std::io::{BufRead, Write};
 use waydive_core::controller::{Controller, Error, Outcome, Platform};
 use waydive_core::find::{find_nodes, fold, pick, resolve_folder, App};
 
-pub const INSTRUCTIONS: &str = "\
+pub const INSTRUCTIONS_KDE: &str = "\
 Waydive controls the user's KDE Plasma desktop (Wayland): it sees windows
 through the accessibility tree and moves the real mouse and keyboard.
 
@@ -40,6 +40,86 @@ diacritics. If the tree is empty or unclear, use screenshot and
 click_in_screenshot. Terminals, password fields, payments and system keys pop
 up a confirmation for the human; on NOT DONE, do not retry: ask the user.
 ";
+
+pub const INSTRUCTIONS_WIN: &str = "\
+Waydive controls the user's Windows desktop: it sees windows through UI
+Automation and moves the real mouse and keyboard.
+
+Use it when the user asks to do something in a desktop application
+(\"otevři v Průzkumníku Stažené soubory\", \"v Nastavení zapni noční světlo\"), or
+when a task needs a native window or dialog. If the same result is reachable
+through a shell, files, an API or a browser tool and the user did not ask for
+the app, use that instead: it is faster and does not take over the screen.
+
+How to do a task from one sentence:
+1. list_apps (optionally with a query) shows open windows and installed apps
+   (Start menu). Reuse an open window with focus_window; otherwise open_path
+   for a folder or file (user folders by name: \"Stažené\", \"Downloads\",
+   \"Dokumenty\") or launch_app with the app id from list_apps.
+2. wait_for a word you expect (window title or a label) after opening.
+3. Act by visible label: click_text, find; or by id from observe. Every action
+   returns the new tree, so check it before the next step. Keyboard shortcuts
+   (press_key) are often faster than menus. app_actions is KDE only.
+4. Finish by saying what is now on screen. Call guide(app) for recipes
+   (Explorer, Notepad, Settings, terminals, file dialogs).
+
+Labels are in the UI language (often Czech); matching ignores case and
+diacritics. If the tree is empty or unclear, use screenshot and
+click_in_screenshot. Windows of programs running as administrator cannot be
+controlled. Terminals, password fields, payments, sign-in and UAC windows and
+system keys pop up a confirmation for the human; on NOT DONE, do not retry:
+ask the user.
+";
+
+pub const WINDOWS: bool = cfg!(windows);
+
+pub fn instructions() -> &'static str {
+    if WINDOWS { INSTRUCTIONS_WIN } else { INSTRUCTIONS_KDE }
+}
+
+/// Windows recipes for the `guide` tool.
+pub const GUIDES_WIN: &[(&str, &str)] = &[
+    ("general", "\
+General: one action, then read the returned tree. Prefer element ids or click_text
+over coordinates. Menus: click the menu name, then the item; an open context menu is
+listed first in observe ('popup open'). Escape closes menus and dialogs. Alt shows
+the menu bar of classic apps. Ctrl+L or Alt+D focuses an address bar. If a click seems
+to do nothing, observe again: the UI may still be loading (wait_for)."),
+    ("explorer", "\
+File Explorer / Průzkumník souborů (id explorer):
+- Open a folder: open_path('Stažené' | '~/Documents' | 'C:\\\\Temp') opens it in Explorer.
+  In an open window: press_key ctrl+l, type_text the path with submit=true.
+- Views: ctrl+shift+6 details (columns Name/Date modified/Size), ctrl+shift+2 large icons.
+- Newest file first: in details view click_text the column header 'Datum změny'/'Date modified'.
+- Search in the folder: ctrl+e or F3, then type_text.
+- New folder ctrl+shift+n, rename F2, open the selected file enter.
+- Delete moves to the Recycle Bin; do it only when the user asked for it."),
+    ("notepad", "\
+Notepad / Poznámkový blok (id notepad): new tab/document ctrl+n, open ctrl+o, save
+ctrl+s (file dialog, see 'dialog'), find ctrl+f, replace ctrl+h. type_text into the
+'document text' or 'text' element; any text (Czech included) is typed as unicode."),
+    ("settings", "\
+Settings / Nastavení (id settings): launch_app('settings'), wait_for('Najít nastavení'
+or 'Find a setting'), type_text into that search box, then click_text the result.
+Change one setting at a time. Settings that affect security or accounts need the
+user's explicit request; UAC prompts cannot be clicked by waydive (secure desktop)."),
+    ("terminal", "\
+Terminals (Windows Terminal, PowerShell, cmd): every typed command asks the human
+for confirmation. If you have your own shell tool, run commands there instead and only
+use the terminal window when the user wants to see it there."),
+    ("dialog", "\
+File dialogs (Open/Save): the file name field ('Název souboru'/'File name') is focused
+when the dialog opens. type_text a full path and submit=true. Escape cancels."),
+    ("tray", "\
+Apps in the notification area (tray): the taskbar is not part of the active window,
+so observe does not list it. launch_app('<id>') with the id from list_apps usually
+brings a running app's window back; otherwise tell the user rather than clicking
+around the taskbar blindly."),
+    ("browser", "\
+Browsers (Edge, Chrome, Firefox, Brave): if a browser tool (e.g. Claude in Chrome) is
+available, use it for web pages. Waydive is for the browser's native parts:
+file pickers, download prompts, permission bubbles, window management."),
+];
 
 /// Recipes returned by the `guide` tool, by app.
 pub const GUIDES: &[(&str, &str)] = &[
@@ -100,6 +180,30 @@ file pickers, download prompts, permission bubbles, window management."),
 ];
 
 pub fn guide(app: &str) -> String {
+    if WINDOWS { guide_win(app) } else { guide_kde(app) }
+}
+
+pub fn guide_win(app: &str) -> String {
+    let a = waydive_core::find::fold(app);
+    let key = match a.as_str() {
+        "" | "general" | "obecne" => "general",
+        x if x.contains("explorer") || x.contains("pruzkumnik") || x.contains("soubor") || x.contains("file manager") || x.contains("slozk") => "explorer",
+        x if x.contains("notepad") || x.contains("poznamkov") || x.contains("editor") => "notepad",
+        x if x.contains("settings") || x.contains("nastaveni") => "settings",
+        x if x.contains("terminal") || x.contains("powershell") || x.contains("cmd") || x.contains("prikazov") => "terminal",
+        x if x.contains("dialog") || x.contains("open") || x.contains("save") || x.contains("ulozit") || x.contains("otevrit") => "dialog",
+        x if x.contains("tray") || x.contains("liste") || x.contains("lista") || x.contains("oznamovac") || x.contains("chat") => "tray",
+        x if x.contains("edge") || x.contains("firefox") || x.contains("chrom") || x.contains("brave") || x.contains("prohlizec") || x.contains("browser") => "browser",
+        _ => {
+            let names: Vec<&str> = GUIDES_WIN.iter().map(|g| g.0).collect();
+            return format!("No recipe for '{app}'. Available: {}.\n\n{}", names.join(", "), GUIDES_WIN[0].1);
+        }
+    };
+    let body = GUIDES_WIN.iter().find(|g| g.0 == key).map(|g| g.1).unwrap_or("");
+    if key == "general" { body.to_string() } else { format!("{body}\n\n{}", GUIDES_WIN[0].1) }
+}
+
+pub fn guide_kde(app: &str) -> String {
     let a = waydive_core::find::fold(app);
     let key = match a.as_str() {
         "" | "general" | "obecne" => "general",
@@ -122,7 +226,8 @@ pub fn guide(app: &str) -> String {
 
 /// Text of the `do` prompt: the procedure plus the user's task.
 pub fn do_prompt(task: &str) -> String {
-    format!("Do this on my KDE desktop with the waydive tools: {task}\n\n\
+    let desk = if WINDOWS { "Windows" } else { "KDE" };
+    format!("Do this on my {desk} desktop with the waydive tools: {task}\n\n\
 Work step by step: list_apps, open or focus the right app, wait_for it, then use \
 click_text / find / press_key / type_text and read the returned tree after every \
 action. Call guide with the app name for its shortcuts. Stop and ask me if \
@@ -155,7 +260,7 @@ pub fn tool_list() -> Value {
          "inputSchema": schema(json!({"combo": {"type": "string"}}), &["combo"])},
         {"name": "scroll", "description": "Scroll by wheel notches (positive = down) over an element or point.",
          "inputSchema": schema(json!({"amount": int, "element": opt_int, "x": opt_int, "y": opt_int}), &["amount"])},
-        {"name": "launch_app", "description": "Start an application by .desktop id, e.g. 'org.kde.dolphin', 'systemsettings'.",
+        {"name": "launch_app", "description": (if WINDOWS { "Start an application by its id from list_apps (Start menu), e.g. 'notepad', 'settings', 'explorer'." } else { "Start an application by .desktop id, e.g. 'org.kde.dolphin', 'systemsettings'." }),
          "inputSchema": schema(json!({"desktop_id": {"type": "string"}}), &["desktop_id"])},
         {"name": "open_path", "description": "Open a folder or document in its default application (no executables).",
          "inputSchema": schema(json!({"path": {"type": "string"}}), &["path"])},
@@ -445,12 +550,12 @@ pub fn handle<P: Platform>(tools: &mut Tools<P>, msg: &Value) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}, "prompts": {"listChanged": false}},
                 "serverInfo": {"name": "waydive", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": INSTRUCTIONS,
+                "instructions": instructions(),
             })
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools": tool_list()}),
-        "prompts/list" => json!({"prompts": [{"name": "do", "description": "Do a task on the KDE desktop from one sentence, e.g. 'otevři v Dolphinu Stažené a najdi poslední PDF'",
+        "prompts/list" => json!({"prompts": [{"name": "do", "description": (if WINDOWS { "Do a task on the Windows desktop from one sentence, e.g. 'otevři v Průzkumníku Stažené soubory a najdi poslední PDF'" } else { "Do a task on the KDE desktop from one sentence, e.g. 'otevři v Dolphinu Stažené a najdi poslední PDF'" }),
             "arguments": [{"name": "task", "description": "what to do, in any language", "required": true}]}]}),
         "prompts/get" => {
             let name = msg.pointer("/params/name").and_then(Value::as_str).unwrap_or("");
@@ -574,6 +679,20 @@ mod tests {
         assert_eq!(r[6]["result"]["isError"], true);
         assert_eq!(*made.lock().unwrap(), 1, "controller created once");
         assert!(!f.calls().iter().any(|c| c.contains("secret")), "denied text never typed");
+    }
+
+    #[test]
+    fn windows_guides_and_instructions() {
+        assert!(guide_win("Průzkumník").starts_with("File Explorer") && guide_win("Průzkumník").contains("General:"));
+        assert!(guide_win("poznámkový blok").starts_with("Notepad"));
+        assert!(guide_win("Nastavení").starts_with("Settings"));
+        assert!(guide_win("PowerShell").starts_with("Terminals"));
+        assert!(guide_win("minecraft").starts_with("No recipe for 'minecraft'. Available: general, explorer"));
+        assert!(INSTRUCTIONS_WIN.contains("UI\nAutomation") && !INSTRUCTIONS_WIN.contains("Dolphin"));
+        for name in ["list_apps", "open_path", "launch_app", "wait_for", "click_text", "guide"] {
+            assert!(INSTRUCTIONS_WIN.contains(name) && INSTRUCTIONS_KDE.contains(name), "{name}");
+        }
+        assert_eq!(instructions(), INSTRUCTIONS_KDE, "tests run on Linux");
     }
 
     #[test]

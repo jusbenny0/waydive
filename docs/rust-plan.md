@@ -1,6 +1,8 @@
 # Rust rewrite: plan
 
-Status 21. 12. 2026: parts 1–6, 8 and 9 written, part 7 deferred, 82 unit tests, no desktop needed for any of them.
+Status 21. 12. 2026: parts 1–6 and 8–10 written, part 7 (libei) deferred,
+92 unit tests (core 57, desktop 16, binary 19), no desktop needed for any
+of them. Part 10 (Windows) type-checks but has never run on Windows.
 Checked live earlier the same day (before live testing was paused): the
 AT-SPI reader gives output identical to Python on Dolphin (36 elements,
 48–64 ms vs 55–82 ms), the closed-loop uinput pointer reaches ±1 px in
@@ -89,6 +91,18 @@ rust/
    (delete, trash, quit, close …) ask the human. The bench task
    `dolphin-new-folder` uses `create_dir` instead of F10, which never opened the
    dialog. Code: `waydive-desktop/src/kde_actions.rs`.
+
+10. **Windows** – same MCP tools on Windows 10/11, platform chosen with
+    `cfg(target_os)` behind `waydive-desktop/src/desktop.rs`. UI Automation
+    (one cached subtree per observe, on a worker thread because COM pointers
+    are not `Send`), SendInput (absolute moves in the shared closed loop,
+    unicode text), GDI capture, Win32 windows, message-box confirmation with
+    timeout = No. Pure mappings (virtual keys, UIA control types and states,
+    text events, app ids, executables, Windows safety rules) live in
+    `waydive-core/src/win.rs` and `safety.rs` with tests. `bench` and
+    `app_actions` stay KDE only. Checked: `cargo check --target
+    x86_64-pc-windows-gnu --all-targets`, clean. Not checked: linking,
+    running, anything live. Details: [windows.md](windows.md).
 
 Kept on purpose: window geometry and pointer position still come from
 `kdotool` (one short process per call). KWin scripting over D-Bus would save

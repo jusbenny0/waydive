@@ -1,16 +1,38 @@
 [package]
 name = "waydive-desktop"
-description = "Linux/KDE desktop access for Waydive: AT-SPI tree reading"
+description = "Desktop access for Waydive: AT-SPI/KWin/uinput on Linux (KDE), UI Automation/SendInput on Windows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 waydive-core = { path = "../waydive-core" }
+regex = "1"
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 atspi = { version = "0.30", default-features = false, features = ["proxies", "connection", "tokio"] }
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 evdev = "0.13"
 signal-hook = "0.3"
-regex = "1"
-serde_json = "1"
-image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+    "Win32_System_DataExchange",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Memory",
+    "Win32_UI_Accessibility",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+] }

@@ -169,6 +169,22 @@ app that already runs only as a tray icon brings its window back over D-Bus. The
 procedure. Loading the server does nothing to the desktop; AT-SPI is switched
 on at the first tool call and back off when the server ends.
 
+### On Windows (written, not yet run)
+
+The Rust binary also builds for Windows 10/11 with the same 17 MCP tools:
+UI Automation instead of AT-SPI, `SendInput` instead of uinput, a system
+message box (default No, timeout = No) for confirmations, Windows safety rules
+(PowerShell/cmd, UAC and sign-in windows, `del /s`, `Remove-Item -Recurse` …).
+It type-checks from Linux but has **not been run on Windows yet**. In PowerShell:
+
+```powershell
+cd waydive\rust; cargo build --release
+claude mcp add --scope user waydive -- "$PWD\target\release\waydive.exe" mcp
+```
+
+Install details, what differs and the first-run checklist:
+[docs/windows.md](docs/windows.md).
+
 ### With Claude Code (Python)
 
 ```bash

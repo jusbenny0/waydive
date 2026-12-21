@@ -43,9 +43,23 @@ claude mcp add --scope user waydive -- <path-to-waydive>/rust/target/release/way
 - A screenshot is refused when the active window changes during it.
 - No `ydotoold`: input goes through an own uinput device.
 
+## Windows
+
+```bash
+# type check for Windows from Linux (needs the Windows std for the same rustc)
+rustup target add x86_64-pc-windows-gnu
+cargo check --target x86_64-pc-windows-gnu --all-targets
+```
+
+On Windows itself: `cargo build --release`, then [../docs/windows.md](../docs/windows.md).
+
 ## Crates
 - `waydive-core`: platform-independent logic (geometry, safety rules, keys,
   tree filter, pointer loop, controller, audit); all unit tested.
-- `waydive-desktop`: Linux/KDE side (AT-SPI over D-Bus, KWin via kdotool,
-  uinput, Spectacle, zenity).
+- `waydive-desktop`: the desktop side, chosen at compile time behind one
+  facade (`desktop.rs`). Linux/KDE: AT-SPI over D-Bus, KWin via kdotool,
+  uinput, Spectacle, zenity, KDE menu actions over D-Bus. Windows (`win/`):
+  UI Automation on a worker thread, SendInput, GDI capture, Win32 windows,
+  `WTSSendMessageW` confirmation; type-checked only, see
+  [../docs/windows.md](../docs/windows.md).
 - `waydive`: the binary (MCP server, local model loop, benchmark).
