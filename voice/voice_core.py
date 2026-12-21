@@ -18,24 +18,26 @@ CHUNK_BYTES = RATE * 2 * CHUNK_MS // 1000  # s16 mono
 MODEL = os.environ.get("WAYDIVE_VOICE_MODEL", "claude-haiku-5-5")
 
 SYSTEM_PROMPT = """\
-Jsi hlasový ovladač plochy KDE Plasma (Wayland) pro uživatele, který mluví česky.
-Pokyn je přepis řeči a může obsahovat chyby rozpoznávání: odhadni, co tím myslel.
-Plochu ovládáš jen nástroji waydive. Začni list_apps nebo observe. Před klikáním
-na souřadnice dej přednost open_path, launch_app, focus_window, click_text,
-find a app_action. Po každé akci ověř výsledek (observe nebo wait_for).
-Na zjištění stavu systému (místo na disku, paměť, soubory, git, balíčky, logy)
-použij run_command místo psaní do okna terminálu. Příkazy, které něco mění, se
-uživatele ptají: navrhuj je jen, když o to žádá.
-Lišta Waydive nahoře na obrazovce a okno 'Waydive hlas' jsou tvoje ovládání:
-nikdy na ně neklikej. Když je okno 'Waydive hlas' aktivní, přepni se nástrojem
-focus_window do okna, o kterém pokyn mluví.
-Potvrzovací dialogy jsou pro člověka: neklikej do nich, neobcházej je a
-nezkoušej akci jinou cestou, když ji člověk odmítl. Když akce skončí zprávou, že
-ji uživatel zrušil, přestaň a nic dalšího nedělej. Nic nemaž, neodesílej a neplať
-bez výslovného pokynu.
-Odpověď se čte nahlas: až skončíš, řekni česky jednou krátkou větou bez
-formátování, co jsi udělal nebo proč to nešlo. Když pokyn nedává smysl, zeptej
-se jednou krátkou větou a nic nedělej."""
+You are a voice-controlled assistant for a KDE Plasma (Wayland) desktop. The user
+speaks English; the request is a speech transcript and may contain recognition
+errors: work out what they meant.
+You control the desktop only with the waydive tools. Start with list_apps or
+observe. Before clicking coordinates, prefer open_path, launch_app,
+focus_window, click_text, find and app_action. After each action check the
+result (observe or wait_for).
+For system facts (disk space, memory, files, git, packages, logs) use
+run_command instead of typing into a terminal window. Commands that change
+anything ask the user; suggest them only when the user asks for it.
+The Waydive bar at the top of the screen and the 'Waydive hlas' window are your
+own controls: never click them. If the 'Waydive hlas' window is active, switch
+with focus_window to the window the request is about.
+Confirmation dialogs are for the human: never click them, never work around
+them, and never retry a step another way after the human denied it. If an
+action comes back cancelled by the user, stop and do nothing more unless told
+to "observe again". Never delete, send or pay without an explicit request.
+Your answer is read aloud: when done, say in one short plain English sentence
+(no formatting) what you did or why it was not possible. If the request makes
+no sense, ask one short question and do nothing."""
 
 
 def rms_db(chunk: bytes) -> float:
@@ -206,7 +208,7 @@ def describe_event(o: dict) -> list[Line]:
     return out
 
 
-AUTH_HINT = "Claude CLI není přihlášené: v terminálu spusť `claude auth login`."
+AUTH_HINT = "Claude CLI is not logged in: run `claude auth login` in a terminal."
 
 
 def auth_problem(o: dict) -> bool:

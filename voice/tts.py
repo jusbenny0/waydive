@@ -1,5 +1,5 @@
 """Speak the agent's answer on this machine: piper (Czech voice
-cs_CZ-jirka-medium) -> pw-play. Nothing leaves the computer. Without piper
+en_US-lessac-high) -> pw-play. Nothing leaves the computer. Without piper
 or the voice file the window simply stays silent (and says so once).
 
 The voice is downloaded by install.sh into ~/.local/share/waydive-voice/piper.
@@ -12,7 +12,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-VOICE = os.environ.get("WAYDIVE_TTS_VOICE", "cs_CZ-jirka-medium")
+VOICE = os.environ.get("WAYDIVE_TTS_VOICE", "en_US-lessac-high")
 VOICE_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "waydive-voice/piper"
 
 
@@ -20,7 +20,7 @@ def clean_for_speech(text: str) -> str:
     """Drop markdown, paths' slashes and arrows that read badly aloud."""
     t = re.sub(r"`([^`]*)`", r"\1", text)
     t = re.sub(r"[*_#>→•]+", " ", t)
-    t = re.sub(r"https?://\S+", "odkaz", t)
+    t = re.sub(r"https?://\S+", "a link", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t[:400]
 

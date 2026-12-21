@@ -10,12 +10,12 @@ set -eu
 d=$(dirname "$(readlink -f "$0")")
 [ -d "$d/.venv" ] || python3 -m venv --system-site-packages "$d/.venv"
 "$d/.venv/bin/pip" install -q faster-whisper piper-tts
-# Czech voice for spoken answers (piper, local; 63 MB)
+# English voice for spoken answers (piper, local; 114 MB)
 v="${XDG_DATA_HOME:-$HOME/.local/share}/waydive-voice/piper"
 mkdir -p "$v"
-for f in cs_CZ-jirka-medium.onnx cs_CZ-jirka-medium.onnx.json; do
+for f in en_US-lessac-high.onnx en_US-lessac-high.onnx.json; do
     [ -s "$v/$f" ] || curl -fsSL --retry 5 -o "$v/$f" \
-        "https://huggingface.co/rhasspy/piper-voices/resolve/main/cs/cs_CZ/jirka/medium/$f"
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/high/$f"
 done
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
 ln -sf "$d/waydive-voice" "$HOME/.local/bin/waydive-voice"

@@ -55,6 +55,8 @@ STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "
 WAYDIVE_BIN = os.environ.get("WAYDIVE_BIN") or str(ROOT / "rust/target/release/waydive")
 STT_MODEL = os.environ.get("WAYDIVE_STT_MODEL", "large-v3-turbo")
 STT_DEVICE = os.environ.get("WAYDIVE_STT_DEVICE", "cpu")
+# English; empty = detect the language (measured 21. 12.: ~3 s slower per command)
+STT_LANG = os.environ.get("WAYDIVE_STT_LANG", "en") or None
 DRY = os.environ.get("WAYDIVE_DRY_RUN") == "1"
 RESUME_WITHIN_S = 300      # a new command within 5 min continues the conversation
 UNLOAD_AFTER_S = 600       # free the speech model's ~2 GB RAM after 10 idle minutes
@@ -208,7 +210,7 @@ class Transcriber(QObject):
             self._load()
             t = time.time()
             with self.lock:
-                segs, info = self.model.transcribe(audio, language="cs", beam_size=1, vad_filter=True,
+                segs, info = self.model.transcribe(audio, language=STT_LANG, beam_size=1, vad_filter=True,
                                                    condition_on_previous_text=False)
                 text = " ".join(s.text.strip() for s in segs).strip()
                 self.last_use = time.time()

@@ -27,7 +27,8 @@ TOOL = {
     "description": (
         "Run one terminal command on the user's computer (bash, in the home folder unless cwd is given) "
         "and get its output. Read-only commands (ls, df, free, git status, pacman -Q, journalctl, find, grep …) "
-        "run at once. Anything that changes the system asks the user first and may be denied; sudo, curl, ssh, "
+        "run at once as long as they are a single command without pipes, redirections or wildcards (those ask). "
+        "Anything that changes the system asks the user first and may be denied; sudo, curl, ssh, "
         "dd and similar are refused. Prefer this over typing into a terminal window."
     ),
     "inputSchema": {
