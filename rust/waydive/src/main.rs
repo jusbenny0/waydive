@@ -1,5 +1,5 @@
-//! `waydive mcp` – MCP server for Claude Code (stdio).
-//! Later: `waydive run "task"` (local model), `waydive bench`.
+//! `waydive mcp` (MCP server for Claude Code), `waydive run` (local model),
+//! `waydive bench`, `waydive apps` (installed apps and user folders).
 
 mod agent;
 mod bench;
@@ -13,6 +13,7 @@ use waydive_desktop::linux::{default_confirmer, LinuxPlatform};
 const USAGE: &str = "\
 usage:
   waydive mcp                      MCP server for Claude Code (stdio)
+  waydive apps [query]             installed apps and user folders (touches nothing)
   waydive bench check|synthetic|tasks|grounding   benchmark (desktop only with --live)
   waydive run [options] \"task\"     let the local model do one task
       --model M        (default qwen3-vl:4b-instruct-q4_K_M)
@@ -93,6 +94,11 @@ fn mcp_server() -> std::io::Result<()> {
         let platform = LinuxPlatform::new().map_err(|e| e.to_string())?;
         Ok(Controller::new(platform, default_confirmer(), Box::new(audit), dry))
     }));
+    tools.env = mcp::Env {
+        home: waydive_desktop::apps::home(),
+        folders: waydive_desktop::apps::user_dirs(),
+        apps: Box::new(waydive_desktop::apps::installed_apps),
+    };
     waydive_desktop::atspi_tree::restore_on_sigterm();
     let stdin = std::io::stdin();
     mcp::serve(&mut tools, stdin.lock(), std::io::stdout())
@@ -103,6 +109,16 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("mcp") => mcp_server(),
+        Some("apps") => {
+            let q = args.get(1).cloned().unwrap_or_default();
+            for a in waydive_desktop::apps::installed_apps().iter().filter(|a| a.matches(&q)) {
+                println!("{}", a.line());
+            }
+            for (k, v) in waydive_desktop::apps::user_dirs() {
+                println!("folder {}: {v}", k.to_lowercase());
+            }
+            Ok(())
+        }
         Some("bench") => match bench::main(&args[1..], || {
             let audit = FileAudit::open(FileAudit::default_dir()).map_err(|e| e.to_string())?;
             let platform = LinuxPlatform::new().map_err(|e| e.to_string())?;

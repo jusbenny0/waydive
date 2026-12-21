@@ -5,6 +5,7 @@
 pub mod action;
 pub mod audit;
 pub mod controller;
+pub mod find;
 pub mod geometry;
 pub mod keys;
 pub mod pointer;

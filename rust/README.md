@@ -21,17 +21,22 @@ Runtime tools, as for Python except ydotool: `kdotool`, `spectacle`,
 
 | Command | What it does |
 |---|---|
-| `waydive mcp` | MCP server for Claude Code over stdio. `WAYDIVE_DRY_RUN=1`: sees the desktop, changes nothing |
+| `waydive mcp` | MCP server for Claude Code over stdio: 15 tools (10 low-level as in Python + `list_apps`, `find`, `click_text`, `wait_for`, `guide`) and the prompt `do`. `WAYDIVE_DRY_RUN=1`: sees the desktop, changes nothing |
+| `waydive apps [query]` | installed apps and user folders, as `list_apps` sees them (touches nothing) |
 | `waydive run "task"` | one task with a local model (Ollama by default; only `http://` on this machine is accepted). `--mode tree\|vision`, `--profile qwen-vl\|ui-tars`, `--dry-run` |
 | `waydive bench check\|synthetic\|tasks\|grounding` | benchmark; nothing touches the desktop without `--live` |
 
-Register with Claude Code (after the live tests):
+Register with Claude Code:
 
 ```bash
-claude mcp add waydive -- /path/to/rust/target/release/waydive mcp
+claude mcp add --scope user waydive -- <path-to-waydive>/rust/target/release/waydive mcp
 ```
 
 ## What differs from Python
+- Task-level tools so one sentence is enough ("otevři v Dolphinu Stažené a
+  najdi poslední PDF"): `list_apps`, `find`/`click_text` by visible label
+  (case and diacritics ignored), `wait_for`, `guide` with per-app recipes,
+  `open_path` that understands user-folder names, MCP prompt `do`.
 - Open popup menus (context menus) are listed first in `observe`.
 - A click is refused when someone else moves the mouse during the pointer
   move (Python then clicked wherever the pointer ended up).

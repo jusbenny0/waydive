@@ -60,6 +60,10 @@ pub trait Platform: Send {
     fn open(&mut self, path: &str) -> PResult<()>;
     fn find_windows(&mut self, pattern: &str, by_class: bool) -> PResult<Vec<String>>;
     fn activate(&mut self, wid: &str) -> PResult<()>;
+    /// Normal windows (no panels), for `list_apps`. Read only.
+    fn list_windows(&mut self) -> PResult<Vec<WindowInfo>> {
+        Ok(vec![])
+    }
     /// Capture the active window `win` (its frame is the expected area).
     fn screenshot(&mut self, win: &WindowInfo, max_side: Option<u32>) -> PResult<Capture>;
 }
@@ -154,6 +158,12 @@ impl<P: Platform> Controller<P> {
         st.last = Some(snap.clone());
         st.last_window = Some(win);
         Ok(snap)
+    }
+
+    /// Open windows (read only, nothing is focused or moved).
+    pub fn windows(&self) -> Result<Vec<WindowInfo>, Error> {
+        let mut st = self.blocking();
+        Ok(st.platform.list_windows()?)
     }
 
     /// Active window, recorded as the reference for the next checks.

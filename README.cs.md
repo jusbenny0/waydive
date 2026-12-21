@@ -133,20 +133,42 @@ python -m venv --system-site-packages .venv
 .venv/bin/pytest            # 27 testů, plochu nepotřebují
 ```
 
-### S Claude Code
+### S Claude Code (binárka v Rustu, doporučeno)
+
+```bash
+sudo pacman -S --needed at-spi2-core kdotool spectacle wl-clipboard zenity rust
+cd rust && cargo build --release && cd ..       # -> rust/target/release/waydive
+claude mcp add --scope user waydive -- "$PWD/rust/target/release/waydive" mcp
+claude mcp list                                 # waydive: ✓ Connected
+```
+
+Binárka potřebuje zápis do `/dev/uinput` (skupina `input`), `ydotoold` ne.
+Zkušební režim, který plochu vidí, ale nic nemění: před `--` přidej
+`-e WAYDIVE_DRY_RUN=1`. Odebrání: `claude mcp remove --scope user waydive`.
+Registrovaný má být jen jeden server `waydive` (Rust, nebo Python, ne oba).
+
+Pak stačí říct, co chceš, třeba česky:
+
+> *Otevři v Dolphinu Stažené a najdi poslední PDF.*
+> *V Nastavení zapni noční barvy.*
+
+Server Claudovi sám vysvětlí, jak postupovat (instrukce MCP), a kromě
+základních nástrojů má i nástroje na úrovni úkolu: `list_apps` (otevřená okna,
+nainstalované aplikace, uživatelské složky), `open_path` (bere i „Stažené“,
+„Downloads“, „~/x“), `wait_for`, `find` a `click_text` (podle viditelného
+popisku, bez ohledu na velikost písmen a diakritiku) a `guide` (postupy a
+zkratky pro Dolphin, Kate, Nastavení, Konsole, Okular, souborové dialogy a
+prohlížeče). Prompt MCP `do` (v Claude Code `/mcp__waydive__do <úkol>`) zabalí
+jednu větu do tohoto postupu. Samotné načtení serveru na plochu nesahá;
+přístupnost se zapne při prvním nástroji a po skončení serveru se vrátí.
+
+### S Claude Code (Python)
 
 ```bash
 claude mcp add --scope user waydive -- "$PWD/.venv/bin/waydive-mcp"
-claude mcp list                       # waydive: ✓ Connected
-# nanečisto, nic se neprovede:
-claude mcp add --scope user waydive -e WAYDIVE_DRY_RUN=1 -- "$PWD/.venv/bin/waydive-mcp"
-# odebrání:
-claude mcp remove --scope user waydive
 ```
 
-Samotné načtení serveru na plochu nesahá, AT-SPI se zapne až prvním
-nástrojem. Pak stačí Claudovi napsat třeba: *„V Dolphinu otevři Stažené a
-řekni mi tři nejnovější soubory.“*
+Stejné základní nástroje, bez nástrojů na úrovni úkolu a bez vyskakovacích menu.
 
 ### S lokálním modelem
 

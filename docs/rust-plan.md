@@ -72,7 +72,21 @@ rust/
 6. **Popup menus** – polling of popup toplevels (see table); new feature,
    not in Python. Popup elements are acted on through AT-SPI actions only
    until their coordinates are confirmed live.
-7. **libei** instead of uinput – deferred, see [libei.md](libei.md).
+7. **libei** instead of uinput – deferred, see [libei.md](libei.md): every
+   `ashpd` release needs zbus 6 while `atspi` is on zbus 5 (two D-Bus stacks
+   in one binary), the portal asks the user on every start until a restore
+   token is stored, and libei does not help typing (the keymap comes from the
+   compositor). uinput already gives ±1 px in under 30 ms, so the switch has
+   no user-visible gain today.
+8. **"Just say it"** – task-level MCP tools on top of observe/act:
+   `list_apps`, `find`, `click_text`, `wait_for`, `guide`, user-folder names
+   in `open_path`, MCP prompt `do`, longer server instructions (in the style
+   of the Blender MCP server). Pure logic in `waydive-core/src/find.rs`.
+
+Kept on purpose: window geometry and pointer position still come from
+`kdotool` (one short process per call). KWin scripting over D-Bus would save
+a few ms per call but needs a script loaded into KWin; not worth it while the
+model step takes 0.2–1 s.
 
 Done: 1–6 (commits `79da97a`, `0e55ddd`, `4c5a9e4`, `7e3ffda`, `198acc2` and
 earlier on `rust-perception` / `rust-actions`).

@@ -1,5 +1,6 @@
 //! Linux/KDE desktop access for Waydive: AT-SPI, KWin, uinput, screenshots.
 
+pub mod apps;
 pub mod atspi_tree;
 pub mod kwin;
 pub mod linux;

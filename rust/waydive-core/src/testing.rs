@@ -98,6 +98,9 @@ impl Platform for Fake {
     fn find_windows(&mut self, p: &str, _: bool) -> PResult<Vec<String>> {
         Ok(if p == "dolphin" { vec!["w1".into()] } else { vec![] })
     }
+    fn list_windows(&mut self) -> PResult<Vec<WindowInfo>> {
+        Ok(vec![self.win.lock().unwrap().clone()])
+    }
     fn activate(&mut self, w: &str) -> PResult<()> {
         self.log(format!("activate {w}"));
         Ok(())

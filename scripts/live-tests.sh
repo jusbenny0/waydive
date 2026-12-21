@@ -3,7 +3,8 @@
 # mouse and keyboard: run only with the owner's OK, on the laptop screen (eDP-1).
 #
 #   scripts/live-tests.sh --live [section ...]
-#   sections: parity popup a11y pointer paste bench confirm model (default: all but confirm, model)
+#   sections: parity popup a11y pointer paste bench say confirm model (default: all but confirm, model)
+#   WAYDIVE_YES=1 skips the 'ano' prompt (the idle check still runs)
 #
 # Results: live-results/<time>/ (outputs, screenshots, summary.txt).
 # Checklist and what to look for: docs/live-tests.md
@@ -12,12 +13,12 @@ cd "$(dirname "$0")/.."
 ROOT=$PWD
 if [[ "${1:-}" != "--live" ]]; then
     echo "Refusing to run: these tests take over the mouse and keyboard."
-    echo "Usage: $0 --live [parity popup a11y pointer paste bench confirm model]"
+    echo "Usage: $0 --live [parity popup a11y pointer paste bench say confirm model]"
     exit 2
 fi
 shift
 SECTIONS=("$@")
-[[ ${#SECTIONS[@]} -eq 0 ]] && SECTIONS=(parity popup a11y pointer paste bench)
+[[ ${#SECTIONS[@]} -eq 0 ]] && SECTIONS=(parity popup a11y pointer paste bench say)
 OUT="$ROOT/live-results/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"
 BIN="$ROOT/rust/target/release/waydive"
@@ -46,10 +47,23 @@ open_dolphin() {
 close_active_dolphin() { local w; w=$(kdotool getactivewindow); kdotool getwindowclassname "$w" | grep -qi dolphin && kdotool windowclose "$w"; }
 reset_sandbox() { rm -rf "$SANDBOX"; mkdir -p "$SANDBOX/projekty/web" "$SANDBOX/dokumenty"; : > "$SANDBOX/dokumenty/poznamka.txt"; }
 
+# Nobody may be working: the pointer must stand still for 15 s.
+idle_check() {
+    local first now
+    first=$(kdotool getmouselocation 2>/dev/null | cut -d' ' -f1-2)
+    for _ in 1 2 3 4 5; do
+        sleep 3; now=$(kdotool getmouselocation 2>/dev/null | cut -d' ' -f1-2)
+        [[ "$now" == "$first" ]] || { echo "Someone is using the mouse ($first -> $now): not starting."; return 1; }
+    done
+}
+
 echo "Waydive live tests -> $OUT"
 echo "Move the mouse to the laptop screen and do not touch mouse or keyboard until the end."
-read -r -p "Start? (ano/ne) " ok
-[[ "$ok" == "ano" ]] || exit 1
+if [[ "${WAYDIVE_YES:-}" != "1" ]]; then
+    read -r -p "Start? (ano/ne) " ok
+    [[ "$ok" == "ano" ]] || exit 1
+fi
+idle_check || exit 3
 (cd rust && cargo build -q --release -p waydive --examples -p waydive-desktop) || { echo "build failed"; exit 1; }
 echo "a11y before: $A11Y_BEFORE" > "$SUMMARY"
 
@@ -90,6 +104,18 @@ paste)  # dolphin-new-folder pastes the name; the clipboard must come back uncha
 bench)  # all scripted tasks: the control layer without a model
     "$BIN" bench tasks --decider scripted --live > "$OUT/bench.txt" 2>&1
     result bench "$(grep -c '| ✓ |' "$OUT/bench.txt")/5 OK" "see bench.txt; compare with docs/benchmark.md" ;;
+say)  # "just say it" tools: list_apps, open_path, wait_for, find, click_text
+    reset_sandbox; : > "$SANDBOX/dokumenty/zprava-2026.pdf.txt"
+    mcp '{"name":"list_apps","arguments":{"query":"dolphin"}}' '{"name":"open_path","arguments":{"path":"'"$SANDBOX"'/dokumenty"}}' \
+        '{"name":"wait_for","arguments":{"text":"dokumenty","timeout_s":10}}' > "$OUT/say-1.txt" 2>&1
+    sleep 0.5; to_laptop; sleep 0.3
+    mcp '{"name":"find","arguments":{"text":"poznamka"}}' '{"name":"click_text","arguments":{"text":"poznamka.txt"}}' \
+        '{"name":"guide","arguments":{"app":"dolphin"}}' > "$OUT/say-2.txt" 2>&1
+    if grep -q "org.kde.dolphin" "$OUT/say-1.txt" && grep -q "^found 'dokumenty'" "$OUT/say-1.txt" \
+       && grep -q "poznamka.txt" "$OUT/say-2.txt" && ! grep -q "NOT DONE" "$OUT/say-2.txt"; then
+        result say OK "app listed, folder opened, file found and clicked (see say-*.txt)"
+    else result say FAIL "see say-1.txt, say-2.txt"; fi
+    close_active_dolphin ;;
 confirm)  # zenity: Deny and timeout must both refuse (needs a human click)
     konsole >/dev/null 2>&1 & sleep 2; to_laptop
     echo "A confirmation dialog will open: click DENY." 

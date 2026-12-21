@@ -213,6 +213,11 @@ impl Platform for LinuxPlatform {
         self.kwin.find(pattern, by_class)
     }
 
+    fn list_windows(&mut self) -> PResult<Vec<WindowInfo>> {
+        let ids = self.kwin.find(".", false)?;
+        Ok(ids.iter().filter_map(|w| self.kwin.window(w).ok()).filter(crate::apps::is_app_window).collect())
+    }
+
     fn activate(&mut self, wid: &str) -> PResult<()> {
         self.kwin.activate(wid)
     }

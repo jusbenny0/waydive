@@ -138,20 +138,42 @@ python -m venv --system-site-packages .venv
 .venv/bin/pytest            # 27 tests, no desktop needed
 ```
 
-### With Claude Code
+### With Claude Code (Rust binary, recommended)
+
+```bash
+sudo pacman -S --needed at-spi2-core kdotool spectacle wl-clipboard zenity rust
+cd rust && cargo build --release && cd ..       # -> rust/target/release/waydive
+claude mcp add --scope user waydive -- "$PWD/rust/target/release/waydive" mcp
+claude mcp list                                 # waydive: ✓ Connected
+```
+
+The binary needs write access to `/dev/uinput` (group `input`), no `ydotoold`.
+Trial run that sees the desktop but changes nothing: add `-e WAYDIVE_DRY_RUN=1`
+before `--`. Remove with `claude mcp remove --scope user waydive`. Only one
+server named `waydive` should be registered (Rust or Python, not both).
+
+Then just say what you want, in any language:
+
+> *Otevři v Dolphinu Stažené a najdi poslední PDF.*
+> *In System Settings, turn on Night Light.*
+
+The server tells Claude how to work (its MCP instructions), and besides the
+low-level tools it has task-level ones: `list_apps` (open windows, installed
+apps, user folders), `open_path` (accepts "Stažené", "Downloads", "~/x"),
+`wait_for`, `find` and `click_text` (by visible label, case and diacritics
+ignored) and `guide` (recipes and shortcuts for Dolphin, Kate, System
+Settings, Konsole, Okular, file dialogs, browsers). The MCP prompt `do`
+(`/mcp__waydive__do <task>` in Claude Code) wraps one sentence into that
+procedure. Loading the server does nothing to the desktop; AT-SPI is switched
+on at the first tool call and back off when the server ends.
+
+### With Claude Code (Python)
 
 ```bash
 claude mcp add --scope user waydive -- "$PWD/.venv/bin/waydive-mcp"
-claude mcp list                       # waydive: ✓ Connected
-# trial run without any input reaching the desktop:
-claude mcp add --scope user waydive -e WAYDIVE_DRY_RUN=1 -- "$PWD/.venv/bin/waydive-mcp"
-# remove:
-claude mcp remove --scope user waydive
 ```
 
-Loading the server does nothing to the desktop; AT-SPI is switched on at the
-first tool call. Then ask Claude, for example: *"In Dolphin, open Downloads
-and tell me the three newest files."*
+Same low-level tools, no task-level tools, no popup menus.
 
 ### With a local model
 
