@@ -11,6 +11,7 @@ use crate::agent::{fit_capture, run_task};
 use crate::vlm::{get_json, Decider, Endpoint, LocalVlm, Mode, Observation, Profile};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use waydive_core::controller::{Capture, Controller, Platform};
 use waydive_core::geometry::{image_point_to_global, Rect};
@@ -213,6 +214,25 @@ impl<P: Platform> Task<P> {
     }
 }
 
+static SETTINGS_BASELINE: AtomicUsize = AtomicUsize::new(0);
+
+fn list_items<P: Platform>(l: &mut Live<P>) -> usize {
+    l.desk.observe(400).map(|s| s.nodes.iter().filter(|n| n.role == "list item").count()).unwrap_or(0)
+}
+
+/// The search worked when a field shows 'mouse' or, for Qt Quick fields whose
+/// text AT-SPI reports as empty (live 21. 12.), when the module list got
+/// shorter than before typing and still has an item named like 'mouse'.
+fn settings_filtered<P: Platform>(l: &mut Live<P>) -> bool {
+    let Ok(s) = l.desk.observe(400) else { return false };
+    if s.nodes.iter().any(|n| n.editable && n.text.to_lowercase().contains("mouse")) {
+        return true;
+    }
+    let items: Vec<&Node> = s.nodes.iter().filter(|n| n.role == "list item").collect();
+    let base = SETTINGS_BASELINE.load(Ordering::Relaxed);
+    base > 0 && items.len() < base && items.iter().any(|n| n.name.to_lowercase().contains("mouse"))
+}
+
 pub fn wait(mut cond: impl FnMut() -> bool, timeout: Duration) -> bool {
     let end = Instant::now() + timeout;
     while Instant::now() < end {
@@ -347,16 +367,22 @@ pub fn tasks<P: Platform>() -> Vec<Task<P>> {
         Task {
             id: "settings-search",
             goal: "In System Settings, type 'mouse' into the search field.".into(),
-            setup: |l| { spawn(&["systemsettings"])?; wait(|| active(l, "systemsettings", ""), Duration::from_secs(8)); Ok(()) },
-            check: |l| wait(|| l.desk.observe(400).is_ok_and(|s| s.nodes.iter().any(|n| n.editable && n.text.to_lowercase().contains("mouse"))), Duration::from_secs(3)),
+            setup: |l| {
+                spawn(&["systemsettings"])?;
+                wait(|| active(l, "systemsettings", ""), Duration::from_secs(8));
+                // baseline: list items before searching (stable for 0.5 s)
+                let mut last = 0;
+                wait(|| { let n = list_items(l); let stable = n > 0 && n == last; last = n; stable }, Duration::from_secs(4));
+                SETTINGS_BASELINE.store(last, Ordering::Relaxed);
+                Ok(())
+            },
+            check: |l| wait(|| settings_filtered(l), Duration::from_secs(3)),
             scripted: |l| {
                 let id = first_editable(&l.desk.observe(400).map_err(|e| e.to_string())?)?;
                 l.desk.type_text("mouse", Some(id), false, "auto").map_err(|e| e.to_string())?;
-                let has = |l: &mut Live<P>| l.desk.observe(400).is_ok_and(|s| s.nodes.iter().any(|n| n.editable && n.text.to_lowercase().contains("mouse")));
-                if !wait(|| has(l), Duration::from_secs(1)) {
-                    // Live 21. 12. (third run): AT-SPI focus + keys did not show
-                    // the text either. Click the field with the real pointer, clear
-                    // it and type into whatever then has the keyboard focus.
+                if !wait(|| settings_filtered(l), Duration::from_secs(1)) {
+                    // Live 21. 12.: AT-SPI insert did not reach the field. Click it
+                    // with the real pointer, clear it and type with keys.
                     let snap = l.desk.observe(400).map_err(|e| e.to_string())?;
                     let id = first_editable(&snap)?;
                     let c = snap.by_id(id).map(|n| n.bbox.center()).ok_or("field vanished")?;
@@ -364,16 +390,12 @@ pub fn tasks<P: Platform>() -> Vec<Task<P>> {
                     std::thread::sleep(Duration::from_millis(200));
                     l.desk.key("ctrl+a").map_err(|e| e.to_string())?;
                     l.desk.type_text("mouse", None, false, "keys").map_err(|e| e.to_string())?;
-                    if !wait(|| has(l), Duration::from_secs(2)) {
-                        // say what the field shows, so the next live run tells why
+                    if !wait(|| settings_filtered(l), Duration::from_secs(2)) {
                         let s = l.desk.observe(400).map_err(|e| e.to_string())?;
-                        let fields: Vec<String> = s.nodes.iter().filter(|n| n.editable || n.role == "text" || n.role == "entry")
-                            .map(|n| format!("[{}] {} '{}' text={:?} states={:?}", n.id, n.role, n.name, n.text, n.states)).collect();
-                        let named: Vec<String> = s.nodes.iter().filter(|n| n.name.to_lowercase().contains("mouse") || n.name.to_lowercase().contains("myš"))
+                        let named: Vec<String> = s.nodes.iter().filter(|n| n.name.to_lowercase().contains("mouse"))
                             .map(|n| format!("[{}] {} '{}'", n.id, n.role, n.name)).collect();
-                        let w = l.kwin.active_window().map(|w| format!("{} ({})", w.title, w.wm_class)).unwrap_or_default();
-                        return Err(format!("typed (AT-SPI, then click + keys) but no field shows 'mouse': {} | elements named mouse: {} | active window: {w}",
-                            fields.join("; "), if named.is_empty() { "none".into() } else { named.join("; ") }));
+                        return Err(format!("list not filtered: {} list items now, {} before; named mouse: {}",
+                            list_items(l), SETTINGS_BASELINE.load(Ordering::Relaxed), named.join("; ")));
                     }
                 }
                 Ok(())
