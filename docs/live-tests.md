@@ -114,6 +114,21 @@ popup still MISSING after the right click (the folder got selected); the
 window screenshot cannot show whether a menu opened. `e0a7626` adds the whole
 laptop screen (`popup-monitor.png`) and keeps the a11y bus on.
 
+**21. 12. 2026, full run, commit `89646da`**: parity, a11y, pointer, paste,
+say OK, bench 6/6 (settings-search passes). popup MISSING, but
+`popup-monitor.png` shows the open Dolphin context menu: the reader did not
+see it. Cause, reproduced in an isolated session (private D-Bus, virtual
+`kwin_wayland`, a PyQt6 window with a QMenu): Qt leaves popup windows out of
+the application's AT-SPI children, so walking the app never finds them. Fix
+(`MenuWatch` in `atspi_tree.rs`): a thread registers for
+`object:state-changed` events and remembers every shown menu; `observe` adds
+the ones still showing. In the isolated run the watch found the `popup menu`
+(the virtual compositor closed it at once, so not as showing). Not yet
+verified live. Model (separate run): 0/2, the model clicked the same label
+7 times and clicked 'Network' instead of switching windows; the agent now
+flags a repeated action with no change and the prompt says how to open
+folders and reach other windows.
+
 ## After the run
 - Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.
 - Fix what failed on the work branch; write results into `docs/rust-plan.md`.

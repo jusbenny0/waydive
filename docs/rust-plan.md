@@ -22,7 +22,7 @@ Rust only (see "Switch-over" at the end).
 |---|---|---|
 | Install | venv with `--system-site-packages` (PyGObject from the system), 2 pip deps | one static-ish binary, no Python, no GObject |
 | AT-SPI | PyGObject `Atspi` (C library via introspection), blocking | `atspi` crate over `zbus`, async, direct D-Bus; tree walk can be parallel per subtree |
-| Popup menus | not visible (`snapshot` only walks the active window's frame) | each `observe` also reads showing `popup menu`/`menu` toplevels of the same app and lists them first; an open menu is never taken for the window (fix after the first live run). Menus of other processes (the panel) are still not seen |
+| Popup menus | not visible (`snapshot` only walks the active window's frame) | Qt leaves popups out of the app's children, so a thread listens to AT-SPI `showing` events and remembers shown menus (`MenuWatch`); each `observe` lists the ones still showing first; an open menu is never taken for the window (fix after the first live run). Menus of other processes (the panel) are still not seen |
 | Input | spawns `ydotool` per move (≈5–10 ms each, closed loop = 3–4 spawns) | uinput events written directly (`evdev`), no `ydotoold`; libei deferred (part 7) |
 | Pointer feedback | spawns `kdotool getmouselocation` per step | still `kdotool` per step (kept on purpose, see below) |
 | MCP | `mcp` Python SDK 2.x | own stdio JSON-RPC, 17 tools + prompt `do` |
@@ -79,7 +79,7 @@ rust/
    Code is done by the owner (live-tests row 9).
 5. **Local model loop + bench** (done; `run` with a model not yet live) –
    `run`, `bench synthetic|grounding|tasks`; the benchmark is Linux only.
-6. **Popup menus** (done; fixed after the first live run, rerun pending) – polling of popup toplevels (see table); new feature,
+6. **Popup menus** (done; menus found through AT-SPI events since the full run of 21. 12., live rerun pending) – see table; new feature,
    not in Python. Popup elements are acted on through AT-SPI actions only
    until their coordinates are confirmed live.
 7. **libei** instead of uinput (deferred on purpose) – see [libei.md](libei.md): every

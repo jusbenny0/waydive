@@ -102,6 +102,82 @@ pub fn state_names(ss: StateSet) -> BTreeSet<String> {
 pub struct Reader {
     conn: AccessibilityConnection,
     started: std::time::Instant,
+    menus: MenuWatch,
+}
+
+/// Menus that became visible, learned from AT-SPI events.
+///
+/// Qt leaves popup windows (context menus, combo lists) out of the
+/// application's children (`topLevelObjects()` skips `Qt::Popup`), so walking
+/// the app never finds them; seen live 21. 12.: the Dolphin context menu was
+/// on screen, the app listed only its frame. A screen reader learns of them
+/// from `object:state-changed:showing` events, and so does this: a thread
+/// with its own connection registers for those events (Qt sends them only
+/// once someone has registered), keeps draining them (an undrained zbus
+/// queue would block the connection) and remembers the bus name and path of
+/// every menu that was shown. Readers check them later; ones no longer
+/// showing are skipped.
+#[derive(Clone, Default)]
+pub struct MenuWatch {
+    seen: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+}
+
+impl MenuWatch {
+    pub fn start() -> Self {
+        let w = Self::default();
+        let seen = w.seen.clone();
+        let _ = std::thread::Builder::new().name("atspi-menus".into()).spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+            let _ = rt.block_on(watch_menus(seen));
+        });
+        w
+    }
+
+    /// Menus seen so far (newest last).
+    pub fn menus(&self) -> Vec<(String, String)> {
+        self.seen.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+}
+
+async fn watch_menus(seen: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>) -> Result<()> {
+    use atspi::events::object::StateChangedEvent;
+    use futures_lite::StreamExt;
+    let conn = AccessibilityConnection::new().await?;
+    conn.register_event::<StateChangedEvent>().await?;
+    let bus = conn.connection().clone();
+    let mut stream = zbus::MessageStream::from(&bus);
+    while let Some(msg) = stream.next().await {
+        // the Reader that started us is gone (e.g. a11y was switched off and on)
+        if std::sync::Arc::strong_count(&seen) == 1 {
+            break;
+        }
+        let Ok(msg) = msg else { continue };
+        let Ok(ev) = StateChangedEvent::try_from(&msg) else { continue };
+        if ev.state != State::Showing || !ev.enabled {
+            continue;
+        }
+        let Ok(p) = ev.item.as_accessible_proxy(&bus).await else { continue };
+        let role = p.get_role().await.map(|r| r.name().to_string()).unwrap_or_default();
+        // the menu itself, or the menu of a shown menu item
+        let menu = if waydive_core::tree::POPUP_ROLES.contains(&role.as_str()) {
+            Some(ev.item.clone())
+        } else if role == "menu item" {
+            p.parent().await.ok().map(ObjectRefOwned::from)
+        } else {
+            None
+        };
+        let Some(m) = menu else { continue };
+        let key = (m.name_as_str().unwrap_or("").to_string(), m.path_as_str().to_string());
+        if let Ok(mut v) = seen.lock() {
+            v.retain(|k| *k != key);
+            v.push(key);
+            let n = v.len();
+            if n > 32 {
+                v.drain(..n - 32);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Apps that were running before accessibility was switched on register on
@@ -113,7 +189,7 @@ pub const REGISTER_GRACE: std::time::Duration = std::time::Duration::from_secs(4
 
 impl Reader {
     pub async fn connect() -> Result<Self> {
-        Ok(Self { conn: AccessibilityConnection::new().await?, started: std::time::Instant::now() })
+        Ok(Self { conn: AccessibilityConnection::new().await?, started: std::time::Instant::now(), menus: MenuWatch::start() })
     }
 
     /// [`Reader::find_app`], waiting up to [`REGISTER_GRACE`] after connecting.
@@ -180,6 +256,15 @@ impl Reader {
             let st: Vec<String> = t.get_state().await.map(|s| state_names(s).into_iter().collect()).unwrap_or_default();
             let n = t.child_count().await.unwrap_or(0);
             out.push(format!("[{i}] {role} {:?} {{{}}} children={n} extents={:?}", t.name().await.unwrap_or_default(), st.join(","), self.extents(&top).await));
+        }
+        let app_bus = app.name_as_str().unwrap_or("").to_string();
+        for (name, path) in self.menus.menus() {
+            let Some(r) = object_ref(&name, &path) else { continue };
+            let Ok(t) = self.proxy(&r).await else { continue };
+            let role = t.get_role().await.map(|r| r.name().to_string()).unwrap_or_default();
+            let st: Vec<String> = t.get_state().await.map(|s| state_names(s).into_iter().collect()).unwrap_or_default();
+            let mine = if name == app_bus { "this app" } else { "other app" };
+            out.push(format!("[event, {mine}] {role} {:?} {{{}}} children={} extents={:?}", t.name().await.unwrap_or_default(), st.join(","), t.child_count().await.unwrap_or(0), self.extents(&r).await));
         }
         Ok(out)
     }
@@ -274,7 +359,19 @@ impl Reader {
     pub async fn popups(&self, app: &ObjectRefOwned, top: &ObjectRefOwned, limits: &Limits, budget: &mut usize) -> Vec<RawNode> {
         let mut out = vec![];
         let Ok(app_p) = self.proxy(app).await else { return out };
-        let Ok(children) = app_p.get_children().await else { return out };
+        let Ok(mut children) = app_p.get_children().await else { return out };
+        // Qt popups are not among the children: add the menus the event watch
+        // saw for this app (same bus name), newest first.
+        let app_bus = app.name_as_str().unwrap_or("").to_string();
+        for (name, path) in self.menus.menus().into_iter().rev() {
+            if name != app_bus {
+                continue;
+            }
+            let Some(r) = object_ref(&name, &path) else { continue };
+            if !children.contains(&r) {
+                children.push(r);
+            }
+        }
         for c in children {
             if c == *top {
                 continue;
@@ -312,6 +409,12 @@ impl Reader {
         snap.frame = Some(wf);
         Ok(snap)
     }
+}
+
+fn object_ref(name: &str, path: &str) -> Option<ObjectRefOwned> {
+    let n = zbus::names::UniqueName::try_from(name.to_string()).ok()?;
+    let p = zbus::zvariant::ObjectPath::try_from(path.to_string()).ok()?;
+    Some(atspi::ObjectRef::new_owned(n, p))
 }
 
 /// Actions tried in this order when "clicking" through AT-SPI.

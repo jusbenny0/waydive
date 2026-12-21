@@ -16,6 +16,7 @@ atspi = { version = "0.30", default-features = false, features = ["proxies", "co
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 evdev = "0.13"
 signal-hook = "0.3"
+futures-lite = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
