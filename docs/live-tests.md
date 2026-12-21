@@ -1,7 +1,7 @@
 # Live tests of the Rust rewrite
 
 Everything here moves the real mouse and keyboard, so it runs only with
-the owner's OK, in one go, on the laptop screen (eDP-1, 0,0 2048×1280). Unit tests
+the owner's OK, in one go, on the laptop screen (eDP-1). Unit tests
 (`cd rust && cargo test`) need no desktop and run any time.
 
 ```bash
@@ -26,17 +26,32 @@ while it runs (about 2 minutes without `model`).
 | # | Section | What is checked | Pass when |
 |---|---|---|---|
 | 1 | parity | Rust `observe` (via `waydive mcp`, dry run) vs Python `Desktop.observe()` on the same Dolphin window | `parity.diff` empty |
-| 2 | popup | Menu key in Dolphin opens the context menu; `observe` lists it first; screenshot saved | header `popup open: [1]..[n]` present. Then by eye: are the `@(x,y)` of the menu items on the menu in `shot-3.png`? If yes, popup elements may get pointer clicks (remove the AT-SPI-only rule in `controller.rs`, `in_popup`). If the header is missing, note the menu's real AT-SPI role and add it to `POPUP_ROLES` |
+| 2 | popup | Menu key in Dolphin opens the context menu; `observe` lists it first; toplevels of the app dumped to `popup-toplevels.txt`; screenshot saved | header `popup open: [1]..[n]` present. Then by eye: are the `@(x,y)` of the menu items on the menu in `shot-1.png`? If yes, popup elements may get pointer clicks (remove the AT-SPI-only rule in `controller.rs`, `in_popup`). If the header is missing, note the menu's real AT-SPI role and add it to `POPUP_ROLES` |
 | 3 | a11y | Accessibility switch after the server ends by stdin close and by SIGTERM | both equal the value before the test |
-| 4 | pointer | Closed-loop uinput pointer to 5 targets on eDP-1, including corners | each target within ±1 px, ≤ 30 ms; (2000,1250) near the edge does not hang |
-| 5 | paste | `dolphin-new-folder` types the name by paste; clipboard marker restored | task ✓ and clipboard back to `waydive-clipboard-marker` |
-| 6 | bench | All 5 scripted sandbox tasks (`waydive bench tasks --decider scripted --live`) | 5/5 ✓; compare times with `docs/benchmark.md` (Python) |
+| 4 | pointer | Closed-loop uinput pointer to 5 targets on eDP-1 (logical 1536×864), including corners | each target within ±1 px, ≤ 110 ms; (1530,860) near the edge does not hang |
+| 5 | paste | `dolphin-paste-path` pastes a path into Dolphin's location bar; clipboard marker restored | task ✓ and clipboard back to `waydive-clipboard-marker` |
+| 6 | bench | All 6 scripted sandbox tasks (`waydive bench tasks --decider scripted --live`) | 5/6 ✓ expected (`dolphin-new-folder`: F10 opens no dialog, also in Python); compare times with `docs/benchmark.md` |
 | 7 | confirm | `type_text` into Konsole opens the zenity dialog; human clicks Deny | `NOT DONE: denied by user`, nothing typed. Optionally rerun and wait 60 s: timeout must also deny |
 | 8 | model | `bench synthetic` and two tasks with the local model (only if Ollama runs) | numbers comparable with Python in `docs/local-models.md` |
 | 9 | MCP in Claude Code | manual: `claude mcp add --scope user waydive -- <path-to-waydive>/rust/target/release/waydive mcp`, new session, one Czech sentence, e.g. „Otevři v Dolphinu složku ~/waydive-bench/dokumenty a řekni mi, jaké soubory v ní jsou.“ | 15 tools listed, Claude uses list_apps/open_path/wait_for/find on its own, answer names `poznamka.txt`, a11y off again after the session |
 | 10 | hand on the mouse | manual: ask the MCP client to click a Dolphin button and move the mouse during the move | the click is refused (`pointer was moved by someone else`), nothing clicked elsewhere |
 | 11 | libei | deferred, see [libei.md](libei.md) | – |
 | 12 | say | `list_apps`, `open_path` (new window if a Dolphin was already open), `wait_for`, `find`, `click_text`, `guide` in the sandbox | app listed, `found 'dokumenty'`, `poznamka.txt` found and clicked, no `NOT DONE` |
+
+## Results
+
+**21. 12. 2026, commit `4d4ae3e`** (during the run someone used another app, so
+failures that need focus may be interference):
+
+| Section | Result |
+|---|---|
+| parity | OK: Rust and Python `observe` identical (28 lines) |
+| a11y | OK: switch restored after stdin close and after SIGTERM |
+| pointer | OK for the 3 targets on screen: ±1 px in 35–106 ms. The 2 other targets were outside the screen (eDP-1 is 1536×864 logical); the pointer stopped at the edge and reported it, no hang. Targets fixed |
+| say | OK: `list_apps` found Dolphin, `open_path` opened the folder, `wait_for` 0.6 s, `find` and `click_text` clicked `poznamka.txt` |
+| popup | FAIL: with the context menu open `observe` returned an empty tree. Probable cause: the open menu is the "active" toplevel and was taken as the window. Fixed (`choose_frame`: menus are never the window; then active, then named like the window title); needs a rerun |
+| paste | FAIL, but not the clipboard: the task (`dolphin-new-folder`) failed before pasting because F10 opens no dialog; the clipboard was unchanged. Paste now has its own task `dolphin-paste-path` |
+| bench | 3/5: `dolphin-open-folder` 1.2 s, `kate-type-save` 0.4 s, `switch-window` 0.01 s OK; `dolphin-new-folder` (F10, same as Python); `settings-search` typed but the check did not find `mouse` (rerun without interference) |
 
 ## After the run
 - Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.

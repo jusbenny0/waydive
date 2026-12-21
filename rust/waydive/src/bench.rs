@@ -285,6 +285,8 @@ pub fn tasks<P: Platform>() -> Vec<Task<P>> {
             goal: "In the open Dolphin window, create a new folder named 'pokus-123'.".into(),
             setup: |l| { reset_sandbox(&l.dir)?; let d = l.dir.join("dokumenty"); open_dolphin(l, &d) },
             check: |l| { let p = l.dir.join("dokumenty/pokus-123"); wait(|| p.is_dir(), Duration::from_secs(3)) },
+            // F10 / Ctrl+Shift+N did not open the dialog in Python nor in Rust
+            // (live 20. and 21. 12.); live-tests.sh dumps the app's toplevels after F10.
             scripted: |l| {
                 l.desk.key("f10").map_err(|e| e.to_string())?;
                 if !wait(|| active(l, "", "folder|složk"), Duration::from_secs(2)) {
@@ -294,6 +296,20 @@ pub fn tasks<P: Platform>() -> Vec<Task<P>> {
                 let id = first_editable(&l.desk.observe(400).map_err(|e| e.to_string())?)?;
                 // the dialog preselects the default name; paste replaces the selection
                 l.desk.type_text("pokus-123", Some(id), true, "paste").map(|_| ()).map_err(|e| e.to_string())
+            },
+            requires: &["dolphin"],
+        },
+        Task {
+            id: "dolphin-paste-path",
+            goal: "In the open Dolphin window, go to the folder 'projekty/web' by typing its path into the location bar.".into(),
+            setup: |l| { reset_sandbox(&l.dir)?; let d = l.dir.clone(); open_dolphin(l, &d) },
+            check: |l| wait(|| active(l, "dolphin", r"^web\b"), Duration::from_secs(3)),
+            scripted: |l| {
+                l.desk.key("ctrl+l").map_err(|e| e.to_string())?;
+                std::thread::sleep(Duration::from_millis(300));
+                let path = l.dir.join("projekty/web").to_string_lossy().to_string();
+                // paste on purpose: checks that the user's clipboard comes back unchanged
+                l.desk.type_text(&path, None, true, "paste").map(|_| ()).map_err(|e| e.to_string())
             },
             requires: &["dolphin"],
         },

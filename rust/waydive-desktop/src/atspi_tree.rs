@@ -16,7 +16,7 @@ use atspi::zbus;
 use atspi::{AccessibilityConnection, CoordType, Interface, ObjectRefOwned, State, StateSet};
 use std::collections::BTreeSet;
 use waydive_core::geometry::{Rect, WindowFrame};
-use waydive_core::tree::{flatten_with_popups, is_popup_toplevel, Limits, RawNode, Snapshot};
+use waydive_core::tree::{choose_frame, flatten_with_popups, is_popup_toplevel, Limits, RawNode, Snapshot};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -132,23 +132,35 @@ impl Reader {
         Ok(None)
     }
 
-    /// Toplevel that is active, else the first showing one.
-    pub async fn active_frame(&self, app: &ObjectRefOwned) -> Result<Option<ObjectRefOwned>> {
+    /// The app's window as the user sees it, see [`choose_frame`].
+    pub async fn active_frame(&self, app: &ObjectRefOwned, title: &str) -> Result<Option<ObjectRefOwned>> {
         let app = self.proxy(app).await?;
-        let mut fallback = None;
+        let mut refs = vec![];
+        let mut info = vec![];
         for top in app.get_children().await? {
             let Ok(p) = self.proxy(&top).await else { continue };
             let Ok(ss) = p.get_state().await else { continue };
-            if ss.contains(State::Active) {
-                return Ok(Some(top));
-            }
-            // a showing popup menu is not the window, even when nothing is active
-            let popup = p.get_role().await.is_ok_and(|r| waydive_core::tree::POPUP_ROLES.contains(&r.name()));
-            if fallback.is_none() && ss.contains(State::Showing) && !popup {
-                fallback = Some(top);
-            }
+            let role = p.get_role().await.map(|r| r.name().to_string()).unwrap_or_default();
+            let name = p.name().await.unwrap_or_default();
+            info.push((role, name, state_names(ss)));
+            refs.push(top);
         }
-        Ok(fallback)
+        Ok(choose_frame(&info, title).map(|i| refs.swap_remove(i)))
+    }
+
+    /// Every toplevel of the app with role, name, states and size (diagnostics).
+    pub async fn describe_toplevels(&self, pid: u32) -> Result<Vec<String>> {
+        let Some(app) = self.find_app(pid).await? else { return Ok(vec!["no AT-SPI app for this pid".into()]) };
+        let p = self.proxy(&app).await?;
+        let mut out = vec![];
+        for (i, top) in p.get_children().await?.into_iter().enumerate() {
+            let Ok(t) = self.proxy(&top).await else { continue };
+            let role = t.get_role().await.map(|r| r.name().to_string()).unwrap_or_default();
+            let st: Vec<String> = t.get_state().await.map(|s| state_names(s).into_iter().collect()).unwrap_or_default();
+            let n = t.child_count().await.unwrap_or(0);
+            out.push(format!("[{i}] {role} {:?} {{{}}} children={n} extents={:?}", t.name().await.unwrap_or_default(), st.join(","), self.extents(&top).await));
+        }
+        Ok(out)
     }
 
     async fn extents(&self, r: &ObjectRefOwned) -> Option<Rect> {
@@ -250,7 +262,7 @@ impl Reader {
         if let Ok(p) = self.proxy(&app).await {
             snap.app = p.name().await.unwrap_or_else(|_| wm_class.into());
         }
-        let Some(top) = self.active_frame(&app).await? else { return Ok(snap) };
+        let Some(top) = self.active_frame(&app, title).await? else { return Ok(snap) };
         let client = self.extents(&top).await;
         let wf = WindowFrame { frame, client_width: client.map(|c| c.w), client_height: client.map(|c| c.h) };
         // Read more than max_nodes: hidden and non-interactive nodes are filtered later.

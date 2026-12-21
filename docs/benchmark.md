@@ -65,6 +65,7 @@ Sandbox folder `~/waydive-bench`, re-created before every task.
 |---|---|---|
 | dolphin-open-folder | open `projekty` → `web` in Dolphin | active window title starts with `web` |
 | dolphin-new-folder | create folder `pokus-123` | folder exists on disk |
+| dolphin-paste-path (Rust) | paste the path of `projekty/web` into the location bar | active window title starts with `web`; live-tests also checks the clipboard is restored |
 | kate-type-save | type a Czech sentence with diacritics into Kate and save | file content (needs `kate`, not installed) |
 | switch-window | bring System Settings to front | KWin active window class |
 | settings-search | type `mouse` into System Settings search | AT-SPI value of the search field |

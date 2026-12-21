@@ -207,14 +207,16 @@ bench | apps`) with the same safety rules and the 10 low-level MCP tools of the
 Python version, plus the task-level tools above, popup menus in the tree and a
 pointer that refuses to click when someone else moves the mouse.
 
-* Checked: 79 unit tests (no desktop needed); live on one machine the AT-SPI
-  reader matched Python on Dolphin and the uinput pointer reached targets
-  within ±1 px; the release binary answers the MCP handshake and the dry runs
-  of `run` and `bench`.
-* Not yet checked live: the actions through the controller, `waydive mcp`
-  with a real client, `waydive run`, `waydive bench --live`, popup menus,
-  clipboard restore, the hand-on-the-mouse check. The checklist is in
-  [docs/live-tests.md](docs/live-tests.md).
+* Checked live (one machine, 21. 12. 2026): `observe` identical to Python on
+  Dolphin; the uinput pointer within ±1 px in 35–106 ms; the accessibility
+  switch restored after the server ends; the task-level tools (`list_apps`,
+  `open_path`, `wait_for`, `find`, `click_text`) in Dolphin; scripted
+  benchmark tasks: opening folders, typing and saving in Kate, switching
+  windows.
+* Not yet passed live: popup menus (fixed, rerun pending), clipboard restore
+  after paste, System Settings search, `waydive mcp` registered in Claude Code,
+  `waydive run` with a local model, the hand-on-the-mouse check. 79 unit tests
+  need no desktop. Details: [docs/live-tests.md](docs/live-tests.md).
 
 ## Benchmark
 

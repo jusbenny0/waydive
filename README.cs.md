@@ -202,12 +202,15 @@ run | bench | apps`) se stejnými bezpečnostními pravidly a 10 základními
 nástroji MCP jako verze v Pythonu. Navíc má nástroje na úrovni úkolu popsané
 výše, vidí vyskakovací menu a odmítne kliknout, když myší hýbe někdo jiný.
 
-* Ověřeno: 79 jednotkových testů (bez plochy); živě na jednom počítači čtení
-  AT-SPI dalo v Dolphinu totéž co Python a kurzor přes uinput trefil cíle na
-  ±1 px; binárka odpoví na handshake MCP a projde nanečisto `run` i `bench`.
-* Živě zatím neověřeno: akce přes controller, `waydive mcp` se skutečným
-  klientem, `waydive run`, `waydive bench --live`, vyskakovací menu, vrácení
-  schránky, kontrola ruky na myši. Postup je v
+* Ověřeno živě (jeden počítač, 21. 12. 2026): `observe` v Dolphinu shodný s
+  Pythonem; kurzor přes uinput na ±1 px za 35–106 ms; přepínač přístupnosti
+  se po skončení serveru vrátí; nástroje na úrovni úkolu (`list_apps`,
+  `open_path`, `wait_for`, `find`, `click_text`) v Dolphinu; skriptované úlohy
+  benchmarku: otevírání složek, psaní a uložení v Kate, přepnutí okna.
+* Živě zatím neprošlo: vyskakovací menu (opraveno, čeká na nový běh), vrácení
+  schránky po vložení, hledání v Nastavení, `waydive mcp` zaregistrovaný v
+  Claude Code, `waydive run` s lokálním modelem, kontrola ruky na myši.
+  79 jednotkových testů plochu nepotřebuje. Podrobnosti:
   [docs/live-tests.md](docs/live-tests.md).
 
 ## Benchmark

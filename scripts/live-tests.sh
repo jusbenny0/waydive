@@ -37,7 +37,7 @@ restore() {
 trap restore EXIT
 result() { echo "$1: $2${3:+ – $3}" | tee -a "$SUMMARY"; }
 mcp() { "$PY" "$ROOT/scripts/mcp_call.py" "$OUT" "$BIN" mcp -- "$@"; }
-# Put the active window on the laptop screen (eDP-1 is 0,0 2048x1280).
+# Put the active window on the laptop screen (eDP-1, logical 0,0 1536x864 at scale 1.25).
 to_laptop() { local w; w=$(kdotool getactivewindow) && kdotool windowmove "$w" 120 80 >/dev/null; }
 dolphin_windows() { kdotool search --class dolphin 2>/dev/null | sort; }
 # Close Dolphin windows that are not in the list given as $1 (ids before the test).
@@ -86,10 +86,17 @@ with A11yBus(): print(Desktop(dry_run=True).observe().render(150))' > "$OUT/pari
     close_active_dolphin ;;
 popup)  # context menu appears first in observe; screenshot to compare positions by eye
     reset_sandbox; open_dolphin "$SANDBOX"
-    mcp '{"name":"press_key","arguments":{"combo":"menu"}}' '{"name":"observe","arguments":{}}' '{"name":"screenshot","arguments":{}}' > "$OUT/popup.txt" 2>&1
-    if grep -q "^popup open:" "$OUT/popup.txt"; then result popup OK "header present; check popup coordinates in popup.txt vs shot-3.png"
-    else result popup MISSING "no popup header; record the menu's AT-SPI role (accerciser) in docs/live-tests.md"; fi
-    kdotool key Escape 2>/dev/null || true
+    TOPS="$ROOT/rust/target/release/examples/toplevels"
+    mcp '{"name":"press_key","arguments":{"combo":"menu"}}' '{"name":"observe","arguments":{}}' > "$OUT/popup.txt" 2>&1
+    "$TOPS" > "$OUT/popup-toplevels.txt" 2>&1          # while the menu is still open
+    mcp '{"name":"screenshot","arguments":{}}' >> "$OUT/popup.txt" 2>&1   # (the screenshot may close the menu)
+    if grep -q "^popup open:" "$OUT/popup.txt"; then result popup OK "header present; check popup coordinates in popup.txt vs shot-1.png"
+    else result popup MISSING "no popup header; roles of the app's windows are in popup-toplevels.txt"; fi
+    mcp '{"name":"press_key","arguments":{"combo":"escape"}}' >/dev/null 2>&1
+    # why F10 (New Folder) never opens a dialog: what does the app show after it?
+    mcp '{"name":"press_key","arguments":{"combo":"f10"}}' > "$OUT/f10.txt" 2>&1; sleep 1.5
+    "$TOPS" >> "$OUT/f10.txt" 2>&1
+    mcp '{"name":"press_key","arguments":{"combo":"escape"}}' >/dev/null 2>&1
     close_active_dolphin ;;
 a11y)  # the switch is restored on stdin close and on SIGTERM
     reset_sandbox; open_dolphin "$SANDBOX"
@@ -101,15 +108,15 @@ a11y)  # the switch is restored on stdin close and on SIGTERM
     [[ "$r1" == "$A11Y_BEFORE" && "$r2" == "$A11Y_BEFORE" ]] && result a11y OK "restored after stdin close and SIGTERM" || result a11y FAIL "after close=$r1 after SIGTERM=$r2 (before $A11Y_BEFORE)"
     close_active_dolphin ;;
 pointer)  # closed-loop pointer accuracy on eDP-1 (prints error per target)
-    (cd rust && ./target/release/examples/pointer 200,200 1800,1100 1024,640 30,30 2000,1250) > "$OUT/pointer.txt" 2>&1 && result pointer DONE "see pointer.txt (expect ±1 px)" || result pointer FAIL "see pointer.txt" ;;
-paste)  # dolphin-new-folder pastes the name; the clipboard must come back unchanged
+    (cd rust && ./target/release/examples/pointer 200,200 1400,800 768,432 30,30 1530,860) > "$OUT/pointer.txt" 2>&1 && result pointer DONE "see pointer.txt (expect ±1 px)" || result pointer FAIL "see pointer.txt" ;;
+paste)  # dolphin-paste-path pastes a path into the location bar; the clipboard must come back unchanged
     printf 'waydive-clipboard-marker' | wl-copy
-    "$BIN" bench tasks --decider scripted --tasks dolphin-new-folder --live > "$OUT/paste.txt" 2>&1
+    "$BIN" bench tasks --decider scripted --tasks dolphin-paste-path --live > "$OUT/paste.txt" 2>&1
     clip=$(wl-paste --no-newline 2>/dev/null)
     grep -q "| ✓ |" "$OUT/paste.txt" && [[ "$clip" == "waydive-clipboard-marker" ]] && result paste OK || result paste FAIL "clipboard='$clip', see paste.txt" ;;
 bench)  # all scripted tasks: the control layer without a model
     "$BIN" bench tasks --decider scripted --live > "$OUT/bench.txt" 2>&1
-    result bench "$(grep -c '| ✓ |' "$OUT/bench.txt")/5 OK" "see bench.txt; compare with docs/benchmark.md" ;;
+    result bench "$(grep -c '| ✓ |' "$OUT/bench.txt")/6 OK" "see bench.txt; compare with docs/benchmark.md" ;;
 say)  # "just say it" tools: list_apps, open_path, wait_for, find, click_text
     reset_sandbox; : > "$SANDBOX/dokumenty/zprava-2026.pdf.txt"
     BEFORE=$(dolphin_windows)

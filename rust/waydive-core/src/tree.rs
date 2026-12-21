@@ -170,8 +170,24 @@ impl Default for Limits {
 /// app, "tool tip" is not interactive. Combo lists: add once seen live.
 pub const POPUP_ROLES: &[&str] = &["popup menu", "menu"];
 
+/// A showing menu toplevel. An open menu usually holds the keyboard focus, so
+/// it may well be "active"; it is still never the window itself.
 pub fn is_popup_toplevel(role: &str, states: &BTreeSet<String>) -> bool {
-    POPUP_ROLES.contains(&role) && states.contains("showing") && !states.contains("active")
+    POPUP_ROLES.contains(&role) && states.contains("showing")
+}
+
+/// Which toplevel of an app is the window the user sees, given (role, name,
+/// states) of each: popups never; then the active one; then the one named
+/// like the KWin window title; then the first showing one.
+pub fn choose_frame(tops: &[(String, String, BTreeSet<String>)], title: &str) -> Option<usize> {
+    let ok = |i: &usize| {
+        let (role, _, st) = &tops[*i];
+        !POPUP_ROLES.contains(&role.as_str()) && st.contains("showing")
+    };
+    let idx = || (0..tops.len()).filter(ok);
+    idx().find(|i| tops[*i].2.contains("active"))
+        .or_else(|| idx().find(|i| !tops[*i].1.is_empty() && (tops[*i].1 == title || title.starts_with(&tops[*i].1))))
+        .or_else(|| idx().next())
 }
 
 /// Like [`flatten`], with open popups first. Popup coordinates are taken to
@@ -330,8 +346,17 @@ mod tests {
         assert!(is_popup_toplevel("popup menu", &st(&["showing"])));
         assert!(!is_popup_toplevel("popup menu", &st(&[])), "hidden menu");
         assert!(!is_popup_toplevel("frame", &st(&["showing"])), "another main window");
-        assert!(!is_popup_toplevel("popup menu", &st(&["showing", "active"])), "active toplevel is the window");
+        assert!(is_popup_toplevel("popup menu", &st(&["showing", "active"])), "a focused menu is still a popup");
         assert!(!is_popup_toplevel("tool tip", &st(&["showing"])));
+        let t = |r: &str, n: &str, s: &[&str]| (r.to_string(), n.to_string(), st(s));
+        // live 21. 12.: with the context menu open the tree came back empty
+        let tops = [t("frame", "waydive-bench — Dolphin", &["showing"]), t("popup menu", "", &["showing", "active"])];
+        assert_eq!(choose_frame(&tops, "waydive-bench — Dolphin"), Some(0));
+        let tops = [t("frame", "Other", &["showing"]), t("frame", "Stažené — Dolphin", &["showing"])];
+        assert_eq!(choose_frame(&tops, "Stažené — Dolphin"), Some(1), "named like the window title");
+        let tops = [t("frame", "A", &["showing"]), t("dialog", "Nová složka", &["showing", "active"])];
+        assert_eq!(choose_frame(&tops, "A"), Some(1), "an active dialog wins");
+        assert_eq!(choose_frame(&[t("popup menu", "", &["showing"])], "x"), None);
         let (same, n0, _) = flatten_with_popups(&top, &[], &wf, &Limits::default());
         assert_eq!((same, n0), (flatten(&top, &wf, &Limits::default()).0, 0));
     }
