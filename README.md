@@ -175,6 +175,22 @@ ollama pull qwen3-vl:4b-instruct-q4_K_M    # not plain qwen3-vl:4b (slow "thinki
 * Apps started before accessibility was switched on may need a restart.
 * Tested only on one machine (Arch, Plasma 6.8.4, two outputs at 1.25 scale).
 
+## Rust version (preview)
+
+[`rust/`](rust/README.md) holds a rewrite as one binary (`waydive mcp | run |
+bench`) with the same 10 MCP tools, the same prompts and the same safety rules,
+plus popup menus in the tree and a pointer that refuses to click when someone
+else moves the mouse. The Python version stays the reference for now.
+
+* Checked: 70 unit tests (no desktop needed); live on one machine the AT-SPI
+  reader matched Python on Dolphin and the uinput pointer reached targets
+  within ±1 px; the release binary answers the MCP handshake and the dry runs
+  of `run` and `bench`.
+* Not yet checked live: the actions through the controller, `waydive mcp`
+  with a real client, `waydive run`, `waydive bench --live`, popup menus,
+  clipboard restore, the hand-on-the-mouse check. The checklist is in
+  [docs/live-tests.md](docs/live-tests.md).
+
 ## Benchmark
 
 `waydive-bench` never touches the desktop without `--live`. Tasks run in a

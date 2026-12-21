@@ -1,14 +1,14 @@
 # Rust rewrite: plan
 
-Status 20. 12. 2026: parts 1–6 written, branch `rust-actions`, 66 unit tests
-(core 37, desktop 12, binary 17), no desktop needed for any of them.
+Status 20. 12. 2026: parts 1–6 written, 70 unit tests
+(core 41, desktop 12, binary 17), no desktop needed for any of them.
 Checked live earlier the same day (before live testing was paused): the
 AT-SPI reader gives output identical to Python on Dolphin (36 elements,
 48–64 ms vs 55–82 ms), the closed-loop uinput pointer reaches ±1 px in
 19–28 ms (Python 70–100 ms). Not yet checked live: the controller actions,
 `waydive mcp` against a real client, `waydive run`, `waydive bench --live`,
 popups, clipboard restore. All of that is in `scripts/live-tests.sh` and
-[live-tests.md](live-tests.md), to run in one go with Adam's OK.
+[live-tests.md](live-tests.md), to run in one go with the owner's OK.
 Part 7 (libei) is deferred, see [libei.md](libei.md).
 The Python version stays the reference until the Rust one does everything it does.
 
@@ -62,7 +62,7 @@ rust/
    Python tests. No desktop.
 2. **Perception** – AT-SPI snapshot with the same node filter and render
    format; KWin geometry over D-Bus. Test against a recorded tree fixture;
-   one live check (read-only) needs Adam's OK.
+   one live check (read-only) needs the owner's OK.
 3. **Actions** – uinput pointer with the closed loop (same fake-screen test as
    Python), keys, paste, AT-SPI actions and text insertion; controller with
    the lock, staleness check and confirmations; audit log.

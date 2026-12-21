@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live tests of the Rust rewrite on the real KDE desktop. They move the real
-# mouse and keyboard: run only with Adam's OK, on the laptop screen (eDP-1).
+# mouse and keyboard: run only with the owner's OK, on the laptop screen (eDP-1).
 #
 #   scripts/live-tests.sh --live [section ...]
 #   sections: parity popup a11y pointer paste bench confirm model (default: all but confirm, model)

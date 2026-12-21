@@ -29,7 +29,7 @@ start from here.
 1. Cargo feature `libei` (off by default) and `WAYDIVE_INPUT=libei` at run
    time; uinput stays the default.
 2. Portal session without a persisted restore token by default (a prompt each
-   start). Persisting the token is a question for Adam (queue).
+   start). Persisting the token is an open question.
 3. Pure, unit-tested parts: mapping of global logical points into device
    regions; action → ei request sequence (button, key, scroll, frame).
 4. Live test: one portal prompt, then the same pointer and key checks as

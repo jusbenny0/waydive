@@ -42,7 +42,7 @@ the *thinking* builds, which spend many tokens before answering.
 * **Loopback only.** `LocalVLM` refuses endpoints that are not
   127.0.0.1/localhost/::1.
 
-## Setup (for Adam to run; nothing here was executed)
+## Setup (to run by hand; nothing here was executed)
 
 ```bash
 sudo pacman -S --needed ollama-cuda kate
@@ -62,7 +62,7 @@ llama-server -m UI-TARS-1.5-7B-Q4_K_M.gguf --mmproj mmproj-UI-TARS-1.5-7B-f16.gg
 Note: vLLM / PyTorch wheels may lag behind the system Python 3.14; if needed
 use a separate `uv venv --python 3.12` only for the runtime.
 
-## Benchmark commands (run only when Adam says so)
+## Benchmark commands (run only on purpose, by hand)
 
 ```bash
 waydive-bench check --base-url http://127.0.0.1:11434/v1

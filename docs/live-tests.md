@@ -1,7 +1,7 @@
 # Live tests of the Rust rewrite
 
 Everything here moves the real mouse and keyboard, so it runs only with
-Adam's OK, in one go, on the laptop screen (eDP-1, 0,0 2048×1280). Unit tests
+the owner's OK, in one go, on the laptop screen (eDP-1, 0,0 2048×1280). Unit tests
 (`cd rust && cargo test`) need no desktop and run any time.
 
 ```bash
@@ -29,11 +29,11 @@ while it runs (about 2 minutes without `model`).
 | 6 | bench | All 5 scripted sandbox tasks (`waydive bench tasks --decider scripted --live`) | 5/5 ✓; compare times with `docs/benchmark.md` (Python) |
 | 7 | confirm | `type_text` into Konsole opens the zenity dialog; human clicks Deny | `NOT DONE: denied by user`, nothing typed. Optionally rerun and wait 60 s: timeout must also deny |
 | 8 | model | `bench synthetic` and two tasks with the local model (only if Ollama runs) | numbers comparable with Python in `docs/local-models.md` |
-| 9 | MCP in Claude Code | manual: `claude mcp add waydive-rs -- ~/Desktop/claude/waydive/rust/target/release/waydive mcp`, new session, ask it to observe and click something harmless in Dolphin | tools listed, observe text same as Python server, click works, a11y off again after the session |
+| 9 | MCP in Claude Code | manual: `claude mcp add waydive-rs -- <path-to-waydive>/rust/target/release/waydive mcp`, new session, ask it to observe and click something harmless in Dolphin | tools listed, observe text same as Python server, click works, a11y off again after the session |
 | 10 | hand on the mouse | manual: ask the MCP client to click a Dolphin button and move the mouse during the move | the click is refused (`pointer was moved by someone else`), nothing clicked elsewhere |
 | 11 | libei | deferred, see [libei.md](libei.md) | – |
 
 ## After the run
-- Send `summary.txt` (and `popup.txt` + `shot-3.png`) to the main session.
+- Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.
 - Fix what failed on the work branch; write results into `docs/rust-plan.md`.
-- Merge to `main` only after Adam's yes in the main session.
+- Merge to `main` only after the owner's yes.

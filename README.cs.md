@@ -170,6 +170,21 @@ ollama pull qwen3-vl:4b-instruct-q4_K_M    # ne holé qwen3-vl:4b (pomalá „th
 * Aplikace spuštěné před zapnutím přístupnosti může být potřeba restartovat.
 * Testováno jen na jednom počítači (Arch, Plasma 6.8.4, dva výstupy se škálou 1,25).
 
+## Verze v Rustu (náhled)
+
+Ve složce [`rust/`](rust/README.md) je přepis do jedné binárky (`waydive mcp |
+run | bench`) se stejnými 10 nástroji MCP, stejnými prompty i bezpečnostními
+pravidly. Navíc vidí vyskakovací menu a odmítne kliknout, když myší hýbe někdo
+jiný. Referencí zatím zůstává verze v Pythonu.
+
+* Ověřeno: 70 jednotkových testů (bez plochy); živě na jednom počítači čtení
+  AT-SPI dalo v Dolphinu totéž co Python a kurzor přes uinput trefil cíle na
+  ±1 px; binárka odpoví na handshake MCP a projde nanečisto `run` i `bench`.
+* Živě zatím neověřeno: akce přes controller, `waydive mcp` se skutečným
+  klientem, `waydive run`, `waydive bench --live`, vyskakovací menu, vrácení
+  schránky, kontrola ruky na myši. Postup je v
+  [docs/live-tests.md](docs/live-tests.md).
+
 ## Benchmark
 
 `waydive-bench` bez `--live` na plochu nesahá. Úlohy běží v pokusné složce
