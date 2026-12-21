@@ -95,6 +95,19 @@ def activate(wid: str) -> None:
     subprocess.run(["kdotool", "windowactivate", wid], capture_output=True, timeout=2)
 
 
+UI_SCREEN = os.environ.get("WAYDIVE_SCREEN", "")   # e.g. eDP-1: bar and agent cursor only on that output
+
+
+def ui_screens():
+    """Outputs the bar and the agent cursor may use (all, or the one in WAYDIVE_SCREEN)."""
+    all_ = QApplication.screens()
+    if UI_SCREEN:
+        named = [s for s in all_ if s.name() == UI_SCREEN]
+        if named:
+            return named
+    return [QApplication.primaryScreen()] if not all_ else all_
+
+
 def pointer_position() -> tuple[int, int] | None:
     """Global pointer position via kdotool ('x:643 y:575 screen:1 …')."""
     try:
@@ -330,12 +343,13 @@ class VoiceWindow(QWidget):
         self.bar.setWindowTitle("Waydive lišta")
         self.bar.muted = self.muted
         self.bar_layer = layer_shell.make_layer(self.bar, layer=layer_shell.LAYER_TOP, anchors=layer_shell.ANCHOR_TOP,
-                                                keyboard=layer_shell.KEYBOARD_NONE, margins=(0, 12 - skin.TopBar.ST, 0, 0))
+                                                keyboard=layer_shell.KEYBOARD_NONE, margins=(0, 12 - skin.TopBar.ST, 0, 0),
+                                                screen=ui_screens()[0] if UI_SCREEN else None)
         if not self.bar_layer:  # X11/offscreen: an ordinary frameless always-on-top window
             self.bar.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                                     | Qt.WindowType.Tool)
             self.bar.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-            scr = QApplication.primaryScreen().geometry()
+            scr = ui_screens()[0].geometry()
             self.bar.move(scr.x() + (scr.width() - self.bar.width()) // 2, scr.y() + 10)
         self.bar.mic.connect(self.on_mic)
         self.bar.mute.connect(self.on_mute)
@@ -384,7 +398,7 @@ class VoiceWindow(QWidget):
         self.driver.idle.connect(self.maybe_hide_overlays)
         self.overlays = []
         if CURSOR:
-            for scr in QApplication.screens():
+            for scr in ui_screens():
                 g = scr.geometry()
                 o = skin.CursorOverlay(self.driver, (g.x(), g.y()))
                 if not layer_shell.make_layer(o, layer=layer_shell.LAYER_OVERLAY, anchors=15, zone=-1, screen=scr):
@@ -630,7 +644,7 @@ class VoiceWindow(QWidget):
                     self.answer = line.text
                 elif line.kind == "tool" and not self.paused:
                     self.steps += 1
-                    self.bar_state("working", line.text, self.step_suffix())
+                    self.bar_state("working", line.text.removeprefix("→ "), self.step_suffix())
                 self.add(line.kind, line.text)
 
     def on_proc_error(self, err):

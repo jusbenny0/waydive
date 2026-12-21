@@ -110,4 +110,5 @@ huggingface.co/nvidia/parakeet-tdt-0.6b-v3.
   (default `tabler`: Tabler Icons outline, MIT, Adam's pick; the overlay cursor uses Tabler's filled `pointer` as `agent-cursor.svg`, hotspot 3.3/24). Bundled, each with its licence: tabler (MIT), phosphor (MIT), material-symbols-rounded (Apache-2.0),
   fluent-filled (MIT), tabler-filled (MIT), iconoir (MIT), heroicons-solid (MIT), lucide (ISC). A missing file falls
   back to phosphor. Cursor hotspot measured for tabler and phosphor; other sets use 13 % of the box. Tabler has no filled speaker icons, so a filled Tabler set would be mixed: the default is the all-outline one.
+- `WAYDIVE_SCREEN=eDP-1` keeps the bar and the agent cursor on one output (checked live on eDP-1 on 21. 12.: bar at the top centre, cursor flight, click, pause, wrapped answer with time; a real dry-run question answered in 1.8 s).
 - Not done yet: height and cross-fade animations (the bar changes size at once), the speaker ring follows no TTS level.
