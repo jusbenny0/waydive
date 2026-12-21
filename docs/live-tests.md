@@ -106,6 +106,14 @@ popup. The section now keeps the a11y bus on throughout (no off/on between
 processes), observes twice and saves the whole laptop screen
 (`popup-monitor.png`) to tell whether a menu was open at all.
 
+**21. 12. 2026, diagnostics `popup settings`, commit `2233b21`**: settings OK.
+The probe showed the cause: `character_count` fails on the Qt Quick search
+field (-1), text by count is empty, `get_text(0, -1)` returns `mouse`. The
+reader's read-to-the-end fallback (`2233b21`) fixes it: verified live.
+popup still MISSING after the right click (the folder got selected); the
+window screenshot cannot show whether a menu opened. `e0a7626` adds the whole
+laptop screen (`popup-monitor.png`) and keeps the a11y bus on.
+
 ## After the run
 - Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.
 - Fix what failed on the work branch; write results into `docs/rust-plan.md`.
