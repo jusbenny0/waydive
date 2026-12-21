@@ -1,0 +1,4 @@
+#!/bin/sh
+# Launcher: runs the voice window with its own venv (faster-whisper).
+d=$(dirname "$(readlink -f "$0")")
+exec "$d/.venv/bin/python" "$d/waydive_voice.py" "$@"

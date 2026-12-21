@@ -1,0 +1,204 @@
+"""Pure logic of the voice window (no Qt, no audio, no processes): unit tested.
+
+- Endpointer: decides from 16 kHz s16 mono chunks when speech started and ended.
+- claude_args / child_env: how Haiku is started with only the waydive tools.
+- describe_event: one line per stream-json event of `claude -p` for the log.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+from dataclasses import dataclass, field
+
+RATE = 16000
+CHUNK_MS = 100
+CHUNK_BYTES = RATE * 2 * CHUNK_MS // 1000  # s16 mono
+
+MODEL = os.environ.get("WAYDIVE_VOICE_MODEL", "claude-haiku-5-5")
+
+SYSTEM_PROMPT = """\
+Jsi hlasový ovladač plochy KDE Plasma (Wayland) pro uživatele, který mluví česky.
+Pokyn je přepis řeči a může obsahovat chyby rozpoznávání: odhadni, co tím myslel.
+Plochu ovládáš jen nástroji waydive. Začni list_apps nebo observe. Před klikáním
+na souřadnice dej přednost open_path, launch_app, focus_window, click_text,
+find a app_action. Po každé akci ověř výsledek (observe nebo wait_for).
+Okno s titulkem 'Waydive hlas' je tvoje ovládací okno: nikdy na ně neklikej a
+nepiš do něj. Když je aktivní, přepni se nástrojem focus_window do okna, o kterém
+pokyn mluví.
+Potvrzovací dialogy waydive jsou pro člověka: neobcházej je a nezkoušej akci
+jinou cestou, když ji člověk odmítl. Nic nemaž, neodesílej a neplať bez
+výslovného pokynu.
+Až skončíš, odpověz česky jednou krátkou větou, co jsi udělal nebo proč to nešlo.
+Když pokyn nedává smysl, zeptej se jednou krátkou větou a nic nedělej."""
+
+
+def rms_db(chunk: bytes) -> float:
+    """Level of s16 little-endian samples in dBFS (-100 for silence)."""
+    n = len(chunk) // 2
+    if n == 0:
+        return -100.0
+    import array
+
+    a = array.array("h")
+    a.frombytes(chunk[: n * 2])
+    if os.sys.byteorder != "little":
+        a.byteswap()
+    s = sum(x * x for x in a) / n
+    if s <= 0:
+        return -100.0
+    return 10 * math.log10(s / (32768.0 * 32768.0))
+
+
+@dataclass
+class Endpointer:
+    """Speech start/end from levels: the first chunks set the noise floor,
+    speech is `margin_db` above it (at least `min_speech_db`), the utterance
+    ends after `end_silence_ms` below it, or at `max_s`. If nobody speaks
+    within `no_speech_s`, it ends with no speech."""
+
+    margin_db: float = 12.0
+    min_speech_db: float = -45.0
+    calibrate_ms: int = 300
+    start_ms: int = 200
+    end_silence_ms: int = 1200
+    max_s: float = 30.0
+    no_speech_s: float = 8.0
+    floor_db: float = -60.0
+    elapsed_ms: int = 0
+    speech_ms: int = 0
+    silence_ms: int = 0
+    started: bool = False
+    _cal: list = field(default_factory=list)
+
+    @property
+    def threshold(self) -> float:
+        return max(self.floor_db + self.margin_db, self.min_speech_db)
+
+    def feed(self, level_db: float, ms: int = CHUNK_MS) -> str:
+        """Returns 'calibrating', 'waiting', 'speaking', 'done' or 'no_speech'."""
+        self.elapsed_ms += ms
+        if self.elapsed_ms <= self.calibrate_ms:
+            self._cal.append(level_db)
+            self.floor_db = sorted(self._cal)[len(self._cal) // 2]
+            return "calibrating"
+        loud = level_db >= self.threshold
+        if not self.started:
+            self.speech_ms = self.speech_ms + ms if loud else 0
+            if self.speech_ms >= self.start_ms:
+                self.started = True
+                self.silence_ms = 0
+                return "speaking"
+            if self.elapsed_ms >= self.no_speech_s * 1000:
+                return "no_speech"
+            return "waiting"
+        self.silence_ms = 0 if loud else self.silence_ms + ms
+        if self.silence_ms >= self.end_silence_ms or self.elapsed_ms >= self.max_s * 1000:
+            return "done"
+        return "speaking"
+
+
+def mcp_config(waydive_bin: str, dry_run: bool = False) -> dict:
+    env = {"WAYDIVE_DRY_RUN": "1"} if dry_run else {}
+    return {"mcpServers": {"waydive": {"command": waydive_bin, "args": ["mcp"], "env": env}}}
+
+
+def claude_args(text: str, mcp_file: str, resume: str | None = None, model: str = MODEL) -> list[str]:
+    """`claude -p` with only the waydive tools: no built-in tools (no shell,
+    no file edits), no other MCP servers, waydive tools allowed without a
+    prompt (waydive asks the human itself for risky actions)."""
+    a = ["-p", text, "--model", model,
+         "--mcp-config", mcp_file, "--strict-mcp-config",
+         "--tools", "", "--allowedTools", "mcp__waydive",
+         "--output-format", "stream-json", "--verbose",
+         "--append-system-prompt", SYSTEM_PROMPT]
+    if resume:
+        a += ["--resume", resume]
+    return a
+
+
+# Variables a parent Claude Code session sets; inherited by a child `claude`
+# they make it use the parent's host auth (seen 21. 12.: "OAuth session expired").
+_DROP_PREFIXES = ("CLAUDE_CODE_", "CLAUDE_AGENT_SDK", "CLAUDE_DESKTOP_", "CLAUDE_PREVIEW_")
+_DROP = {"CLAUDECODE", "ANTHROPIC_BASE_URL", "CLAUDE_PID", "CLAUDE_EFFORT"}
+
+
+def child_env(env: dict[str, str]) -> dict[str, str]:
+    return {k: v for k, v in env.items() if k not in _DROP and not k.startswith(_DROP_PREFIXES)}
+
+
+def _short(v, n: int = 60) -> str:
+    s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def describe_tool(name: str, inp: dict) -> str:
+    name = name.removeprefix("mcp__waydive__")
+    if name in ("click", "click_in_screenshot"):
+        if inp.get("element") is not None:
+            what = f"[{inp['element']}]"
+        else:
+            what = f"({inp.get('x')}, {inp.get('y')})"
+        btn = inp.get("button")
+        return f"{name} {what}" + (f" {btn}" if btn and btn != "left" else "")
+    if name == "type_text":
+        return f"type_text „{_short(inp.get('text', ''), 40)}“" + (" + Enter" if inp.get("submit") else "")
+    if name == "press_key":
+        return f"press_key {inp.get('combo', '')}"
+    for key in ("text", "path", "desktop_id", "pattern", "query", "name", "app"):
+        if inp.get(key):
+            return f"{name} {_short(inp[key], 40)}"
+    return name
+
+
+@dataclass
+class Line:
+    kind: str  # 'tool', 'result', 'error', 'say', 'done', 'info'
+    text: str
+
+
+def describe_event(o: dict) -> list[Line]:
+    """Lines for the log from one stream-json object of `claude -p --verbose`."""
+    t = o.get("type")
+    out: list[Line] = []
+    if t == "system" and o.get("subtype") == "init":
+        bad = [s.get("name") for s in o.get("mcp_servers", []) if s.get("status") != "connected"]
+        if bad:
+            out.append(Line("error", "MCP server nepřipojen: " + ", ".join(bad)))
+    elif t == "assistant":
+        for c in o.get("message", {}).get("content", []):
+            if c.get("type") == "tool_use":
+                out.append(Line("tool", "→ " + describe_tool(c.get("name", ""), c.get("input") or {})))
+            elif c.get("type") == "text" and c.get("text", "").strip():
+                out.append(Line("say", c["text"].strip()))
+    elif t == "user":
+        for c in o.get("message", {}).get("content", []):
+            if c.get("type") != "tool_result":
+                continue
+            content = c.get("content")
+            if isinstance(content, list):
+                content = " ".join(x.get("text", "[obrázek]" if x.get("type") == "image" else "") for x in content)
+            lines = [x.strip() for x in (content or "").splitlines() if x.strip()]
+            first = " | ".join(lines[:2])
+            out.append(Line("error" if c.get("is_error") else "result", "  " + _short(first, 90)))
+    elif t == "result":
+        secs = (o.get("duration_ms") or 0) / 1000
+        if o.get("is_error") or o.get("subtype") != "success":
+            out.append(Line("error", f"Chyba: {_short(o.get('result') or o.get('subtype'), 120)}"))
+        else:
+            out.append(Line("done", f"Hotovo za {secs:.1f} s"))
+    return out
+
+
+AUTH_HINT = "Claude CLI není přihlášené: v terminálu spusť `claude auth login`."
+
+
+def auth_problem(o: dict) -> bool:
+    text = ""
+    if o.get("type") == "result":
+        text = str(o.get("result", ""))
+    elif o.get("type") == "assistant":
+        text = " ".join(c.get("text", "") for c in o.get("message", {}).get("content", []))
+    t = text.lower()
+    return "failed to authenticate" in t or "not logged in" in t or "/login" in t

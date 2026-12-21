@@ -1,6 +1,55 @@
-# Voice control: options (researched 20. 12. 2026)
+# Voice control
 
-Nothing here is installed or enabled yet.
+## Voice window (`voice/`, built 21. 12. 2026, MVP)
+
+A small always-on-top window, like Open Skydive's floating bar: you speak,
+the speech is transcribed on this machine, and Claude Haiku drives the
+desktop through the waydive MCP server. The window shows what it heard, every
+tool call with its result, the answer, and has Stop (also Esc).
+
+| Part | Choice | Why |
+|---|---|---|
+| Audio | `pw-record --raw --rate 16000 --channels 1 --format s16 -` (PipeWire) | no extra library; the window reads 100 ms chunks |
+| End of speech | level-based endpointer (`voice_core.Endpointer`): noise floor from the first 0.3 s, speech 12 dB above it, end after 1.2 s of silence, at most 30 s, gives up after 8 s without speech | no model needed; the shortcut can also end it at once |
+| Speech to text | faster-whisper `large-v3-turbo`, int8 on the CPU, `language="cs"` | measured: loads in 1.8 s, a 2–9 s utterance in 2.4–3.8 s, about 2.1 GB RAM; unloaded after 10 idle minutes. GPU (CUDA) would be faster but ctranslate2 needs CUDA 12 + cuDNN 9 and the system has CUDA 13 without cuDNN |
+| Model | `claude -p --model claude-haiku-5-5` (Claude Code CLI, the user's own login, no API key) | stream-json output gives each tool call live; `--resume` continues the conversation for 5 minutes |
+| Tools | `--mcp-config` with only waydive, `--strict-mcp-config`, `--tools ""` (no shell, no file edits), `--allowedTools mcp__waydive` | the window can do nothing but what waydive allows; waydive's own confirmations (terminal, passwords, deleting …) still ask the human |
+| UI | PyQt6 (system package), `WindowStaysOnTopHint`, app id `waydive-voice` | already installed; no Kirigami/QML build |
+| Shortcut | `waydive-voice --toggle` (single instance over a local socket): listen → finish listening → stop the task | KDE global shortcuts fire on press only, hence the toggle |
+
+Focus: waydive acts on the *active* window. The window remembers the last
+active window that is not its own (kdotool, every 0.7 s) and, if it took the
+focus itself (a click on Mluv, typing), gives it back before Haiku starts.
+The system prompt also tells Haiku never to touch the 'Waydive hlas' window.
+
+Open Skydive (Valen-Team/open-skydive, read 21. 12.) does the same loop with
+its own vision model, a blue virtual pointer and approval modes; ideas taken:
+floating bar, Esc to stop, local speech, transcript and actions visible.
+Not taken: screenshots for every step (waydive reads the accessibility tree).
+
+### Use
+
+```sh
+voice/install.sh                      # venv + faster-whisper, ~/.local/bin/waydive-voice, menu entry
+voice/install.sh --shortcut Meta+Alt+V   # also writes the KDE shortcut (applies after re-login)
+waydive-voice                         # open and listen
+waydive-voice --say "otevři Stažené"  # typed command (also: type into the window)
+WAYDIVE_DRY_RUN=1 waydive-voice       # tools see the desktop but change nothing
+```
+
+Log: `~/.local/state/waydive-voice/log.txt` (local only). Audio is never
+saved or sent; the transcript and what the tools read go to Claude.
+
+### Checked (21. 12., offscreen window, no microphone)
+
+* `--say` → Haiku → answer in 0.9 s; with a waydive tool (`list_apps`, dry
+  run) 1.9 s, tool call and result shown in the log.
+* Empty or silent audio reports "Přepis je prázdný"; 12 unit tests
+  (`python3 -m unittest voice/test_voice_core.py`).
+* Not checked yet: the microphone path live, the window on the real desktop,
+  giving the focus back, the shortcut, Stop during a running task.
+
+## Options (researched 20. 12. 2026)
 
 | Option | How it works | Runs where | Czech | Cost | Fit |
 |---|---|---|---|---|---|

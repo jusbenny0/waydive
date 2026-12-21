@@ -219,6 +219,14 @@ výše, akce z menu aplikací přes D-Bus, pokus o čtení vyskakovacích menu
   83 jednotkových testů plochu nepotřebuje. Podrobnosti:
   [docs/live-tests.md](docs/live-tests.md).
 
+## Hlasové okno (MVP, živě neověřené)
+
+`voice/waydive-voice` otevře malé okno, do kterého se mluví: zvuk přes
+PipeWire, přepis lokálně přes faster-whisper, Claude Haiku (tvé přihlášení
+v Claude Code) jen s nástroji waydive. Ukazuje přepis, každou akci a tlačítko
+Stop; `--toggle` je pro klávesovou zkratku v KDE. Podrobnosti:
+[docs/voice.md](docs/voice.md).
+
 ## Benchmark
 
 `waydive-bench` bez `--live` na plochu nesahá. Úlohy běží v pokusné složce
