@@ -53,6 +53,17 @@ failures that need focus may be interference):
 | paste | FAIL, but not the clipboard: the task (`dolphin-new-folder`) failed before pasting because F10 opens no dialog; the clipboard was unchanged. Paste now has its own task `dolphin-paste-path` |
 | bench | 3/5: `dolphin-open-folder` 1.2 s, `kate-type-save` 0.4 s, `switch-window` 0.01 s OK; `dolphin-new-folder` (F10, same as Python); `settings-search` typed but the check did not find `mouse` (rerun without interference) |
 
+**21. 12. 2026, second run, commit `d7a6659`** (nobody touched the desktop):
+parity, a11y, pointer, paste, say OK. popup MISSING: `observe` again empty,
+with the app named by its window class, i.e. Dolphin was not yet registered
+on the AT-SPI bus when the freshly started server (which had just switched
+accessibility on) read it. Probable cause, fixed: the reader now waits up to
+4 s after connecting for an app that is not registered yet, and the popup
+section observes once before pressing the menu key. bench 4/6:
+`dolphin-new-folder` (F10) and `settings-search` failed; both had already
+been changed after this commit (`create_dir` action, keys fallback with a
+report of what the field shows) and were not part of this run.
+
 ## After the run
 - Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.
 - Fix what failed on the work branch; write results into `docs/rust-plan.md`.
