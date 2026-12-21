@@ -58,9 +58,10 @@ def _font(px: int, weight=QFont.Weight.Normal) -> QFont:
 # ------------------------------------------------------------------- icons
 # One icon set at a time, from voice/icons/<set>/<role>.svg (mic, speaker,
 # speaker-muted, stop, pause, cursor, check, warning, chevron-down,
-# chevron-up, caret-right). Swap the set with WAYDIVE_ICONS=<folder>.
+# chevron-up, caret-right; optional agent-cursor for the overlay cursor).
+# Swap the set with WAYDIVE_ICONS=<folder>.
 ICON_DIR = Path(__file__).resolve().parent / "icons"
-ICON_SET = os.environ.get("WAYDIVE_ICONS", "phosphor")
+ICON_SET = os.environ.get("WAYDIVE_ICONS", "tabler")   # Tabler outline (Adam, 21. 12.)
 _icons: dict = {}
 
 
@@ -359,7 +360,7 @@ TRAIL_S = 0.24          # the trail is the path of the last 0.24 s
 FADE_S = 0.24           # after a stop the whole trail fades out (ease-out)
 RIPPLE_S = 0.45
 CURSOR_PX = 44          # the user's own pointer is 24 px
-CURSOR_HOTSPOT = {"phosphor": (34 / 256, 34 / 256)}   # arrow tip, as a fraction of the icon box
+CURSOR_HOTSPOT = {"phosphor": (34 / 256, 34 / 256), "tabler": (3.3 / 24, 3.3 / 24), "tabler-filled": (3.3 / 24, 3.3 / 24)}   # arrow tip, as a fraction of the icon box
 
 
 class CursorModel:
@@ -444,9 +445,10 @@ def paint_cursor(p: QPainter, m: CursorModel, now: float, label: str = "Waydive"
     hx, hy = CURSOR_HOTSPOT.get(ICON_SET, (0.13, 0.13))
     left, top = x - hx * size, y - hy * size
     dpr = max(1.0, (p.device().devicePixelRatioF() if p.device() else 1.0) * 2)
-    shadow = icon_image("cursor", size, QColor(0, 0, 0, 97), dpr)
-    white = icon_image("cursor", size, QColor(255, 255, 255), dpr)
-    fill = icon_image("cursor", size, body, dpr)
+    role = "agent-cursor" if (ICON_DIR / ICON_SET / "agent-cursor.svg").exists() else "cursor"
+    shadow = icon_image(role, size, QColor(0, 0, 0, 97), dpr)
+    white = icon_image(role, size, QColor(255, 255, 255), dpr)
+    fill = icon_image(role, size, body, dpr)
     p.drawImage(QRectF(left, top + 3, size, size), shadow)
     for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2), (-1.4, -1.4), (1.4, -1.4), (-1.4, 1.4), (1.4, 1.4)):
         p.drawImage(QRectF(left + dx, top + dy, size, size), white)   # 2 px white outline

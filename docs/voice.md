@@ -107,7 +107,7 @@ huggingface.co/nvidia/parakeet-tdt-0.6b-v3.
   grey with "Paused" while the user has the mouse. Trail = path of the last 0.24 s, 8 px → 0; click ripple 8 → 30 px in 0.45 s.
 - Icons come from one set at a time: `voice/icons/<set>/` with the files `mic`, `speaker`, `speaker-muted`,
   `stop`, `pause`, `cursor`, `check`, `warning`, `chevron-down` (`.svg`). Choose with `WAYDIVE_ICONS=<set>`
-  (default `phosphor`). Bundled, each with its licence: phosphor (MIT), material-symbols-rounded (Apache-2.0),
+  (default `tabler`: Tabler Icons outline, MIT, Adam's pick; the overlay cursor uses Tabler's filled `pointer` as `agent-cursor.svg`, hotspot 3.3/24). Bundled, each with its licence: tabler (MIT), phosphor (MIT), material-symbols-rounded (Apache-2.0),
   fluent-filled (MIT), tabler-filled (MIT), iconoir (MIT), heroicons-solid (MIT), lucide (ISC). A missing file falls
-  back to phosphor. The cursor hotspot is known only for phosphor; other sets use 13 % of the box until measured.
+  back to phosphor. Cursor hotspot measured for tabler and phosphor; other sets use 13 % of the box. Tabler has no filled speaker icons, so a filled Tabler set would be mixed: the default is the all-outline one.
 - Not done yet: height and cross-fade animations (the bar changes size at once), the speaker ring follows no TTS level.
