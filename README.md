@@ -169,22 +169,6 @@ app that already runs only as a tray icon brings its window back over D-Bus. The
 procedure. Loading the server does nothing to the desktop; AT-SPI is switched
 on at the first tool call and back off when the server ends.
 
-### On Windows (written, not yet run)
-
-The Rust binary also builds for Windows 10/11 with the same 17 MCP tools:
-UI Automation instead of AT-SPI, `SendInput` instead of uinput, a system
-message box (default No, timeout = No) for confirmations, Windows safety rules
-(PowerShell/cmd, UAC and sign-in windows, `del /s`, `Remove-Item -Recurse` …).
-It type-checks from Linux but has **not been run on Windows yet**. In PowerShell:
-
-```powershell
-cd waydive\rust; cargo build --release
-claude mcp add --scope user waydive -- "$PWD\target\release\waydive.exe" mcp
-```
-
-Install details, what differs and the first-run checklist:
-[docs/windows.md](docs/windows.md).
-
 ### With Claude Code (Python)
 
 ```bash
@@ -221,19 +205,24 @@ ollama pull qwen3-vl:4b-instruct-q4_K_M    # not plain qwen3-vl:4b (slow "thinki
 
 [`rust/`](rust/README.md) holds a rewrite as one binary (`waydive mcp | run |
 bench | apps`) with the same safety rules and the 10 low-level MCP tools of the
-Python version, plus the task-level tools above, popup menus in the tree and a
-pointer that refuses to click when someone else moves the mouse.
+Python version, plus the task-level tools above, app menu actions over D-Bus,
+an attempt to list popup menus (not verified, see below) and a pointer that
+refuses to click when someone else moves the mouse.
 
 * Checked live (one machine, 21. 12. 2026): `observe` identical to Python on
   Dolphin; the uinput pointer within ±1 px in 35–106 ms; the accessibility
   switch restored after the server ends; the task-level tools (`list_apps`,
   `open_path`, `wait_for`, `find`, `click_text`) in Dolphin; scripted
-  benchmark tasks: opening folders, typing and saving in Kate, switching
-  windows.
-* Not yet passed live: popup menus (fixed, rerun pending), clipboard restore
-  after paste, System Settings search, `waydive mcp` registered in Claude Code,
-  `waydive run` with a local model, the hand-on-the-mouse check. 94 unit tests
-  need no desktop. Details: [docs/live-tests.md](docs/live-tests.md).
+  benchmark tasks 6/6: opening folders, a new folder via the app's menu
+  action, pasting a path, typing and saving in Kate, switching windows,
+  System Settings search.
+* Known limits, not verified live: **popup and context menus** (Qt does not
+  list them among the app's children; a watch of AT-SPI events was written
+  for this but has not passed a live run, so use the keyboard or a
+  screenshot); **tasks driven by the local model** (`waydive run`, `bench
+  tasks --decider local`: 0/2 so far); `waydive mcp` registered in Claude
+  Code; the hand-on-the-mouse check. 95 unit tests need no desktop. Details:
+  [docs/live-tests.md](docs/live-tests.md).
 
 ## Benchmark
 

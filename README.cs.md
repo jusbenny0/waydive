@@ -165,22 +165,6 @@ ikona v liště, vrátí její okno přes D-Bus. Prompt MCP `do` (v Claude Code 
 jednu větu do tohoto postupu. Samotné načtení serveru na plochu nesahá;
 přístupnost se zapne při prvním nástroji a po skončení serveru se vrátí.
 
-### Na Windows (napsáno, zatím nespuštěno)
-
-Binárka v Rustu se sestaví i pro Windows 10/11 se stejnými 17 nástroji MCP:
-UI Automation místo AT-SPI, `SendInput` místo uinput, systémové okno pro
-potvrzení (výchozí Ne, vypršení času = Ne) a bezpečnostní pravidla pro Windows
-(PowerShell/cmd, okna UAC a přihlášení, `del /s`, `Remove-Item -Recurse` …).
-Z Linuxu projde typovou kontrolou, ale **na Windows ještě neběžela**. V PowerShellu:
-
-```powershell
-cd waydive\rust; cargo build --release
-claude mcp add --scope user waydive -- "$PWD\target\release\waydive.exe" mcp
-```
-
-Instalace, rozdíly a co ověřit při prvním spuštění:
-[docs/windows.md](docs/windows.md).
-
 ### S Claude Code (Python)
 
 ```bash
@@ -218,17 +202,21 @@ ollama pull qwen3-vl:4b-instruct-q4_K_M    # ne holé qwen3-vl:4b (pomalá „th
 Ve složce [`rust/`](rust/README.md) je přepis do jedné binárky (`waydive mcp |
 run | bench | apps`) se stejnými bezpečnostními pravidly a 10 základními
 nástroji MCP jako verze v Pythonu. Navíc má nástroje na úrovni úkolu popsané
-výše, vidí vyskakovací menu a odmítne kliknout, když myší hýbe někdo jiný.
+výše, akce z menu aplikací přes D-Bus, pokus o čtení vyskakovacích menu
+(neověřený, viz níže) a odmítne kliknout, když myší hýbe někdo jiný.
 
 * Ověřeno živě (jeden počítač, 21. 12. 2026): `observe` v Dolphinu shodný s
   Pythonem; kurzor přes uinput na ±1 px za 35–106 ms; přepínač přístupnosti
   se po skončení serveru vrátí; nástroje na úrovni úkolu (`list_apps`,
   `open_path`, `wait_for`, `find`, `click_text`) v Dolphinu; skriptované úlohy
-  benchmarku: otevírání složek, psaní a uložení v Kate, přepnutí okna.
-* Živě zatím neprošlo: vyskakovací menu (opraveno, čeká na nový běh), vrácení
-  schránky po vložení, hledání v Nastavení, `waydive mcp` zaregistrovaný v
-  Claude Code, `waydive run` s lokálním modelem, kontrola ruky na myši.
-  94 jednotkových testů plochu nepotřebuje. Podrobnosti:
+  benchmarku 6/6: otevírání složek, nová složka přes akci z menu aplikace,
+  vložení cesty, psaní a uložení v Kate, přepnutí okna, hledání v Nastavení.
+* Známá omezení, živě neověřené: **vyskakovací a kontextová menu** (Qt je
+  neuvádí mezi potomky aplikace; sledování událostí AT-SPI je napsané, ale
+  živým během zatím neprošlo, takže klávesy nebo screenshot); **úlohy řízené
+  lokálním modelem** (`waydive run`, `bench tasks --decider local`: zatím
+  0/2); `waydive mcp` zaregistrovaný v Claude Code; kontrola ruky na myši.
+  95 jednotkových testů plochu nepotřebuje. Podrobnosti:
   [docs/live-tests.md](docs/live-tests.md).
 
 ## Benchmark
