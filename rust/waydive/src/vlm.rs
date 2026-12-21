@@ -29,6 +29,10 @@ const SYSTEM_TREE_HEAD: &str = "You operate a KDE Plasma desktop for the user.
 You get the task, the recent history and a numbered list of visible elements of the
 active window: [id] role 'name' {state} actions @(x,y).
 Pick exactly one next action. Use element ids from the list.
+Hints: in Dolphin a single click only selects; open a folder or file with
+double_click. Only the active window is listed: to get to another app's
+window, use launch with its id (it brings a running app to the front).
+If the history says an action changed nothing, do not repeat it.
 ";
 
 const SYSTEM_VISION_HEAD: &str = "You operate a KDE Plasma desktop for the user.

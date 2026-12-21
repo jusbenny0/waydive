@@ -125,6 +125,12 @@ pub fn run_task<P: Platform>(desk: &Controller<P>, decider: &mut dyn Decider, ta
             Err(e) => format!("error: {e}"), // keep going; the model sees it in history
         };
         let act_s = t.elapsed().as_secs_f64();
+        // Live 21. 12.: a 4B model clicked the same label 7 times. Say so.
+        let detail = if res.steps.last().is_some_and(|p| p.detail == detail) {
+            format!("{detail} [same as the previous step and nothing changed: do something else]")
+        } else {
+            detail
+        };
         history.push(format!("{} -> {detail}", describe(a)));
         res.steps.push(Step { index: i, action: describe(a), observe_s, decide_s: dec.seconds, act_s, detail });
         std::thread::sleep(settle); // let the UI settle
@@ -174,6 +180,18 @@ mod tests {
         assert!(r.steps[2].detail.starts_with("error: no element [9]"), "{}", r.steps[2].detail);
         assert_eq!(fake.calls(), ["action 1", "key ctrl+l"]);
         assert!(s.1[2].contains("key ctrl+l -> press ctrl+l"), "{:?}", s.1);
+    }
+
+    #[test]
+    fn repeated_action_is_flagged() {
+        let fake = Fake::new("org.kde.dolphin", vec![node(1, "label", "projekty (Folder)", (10.0, 10.0, 80.0, 30.0), &[])]);
+        let desk = Controller::new(fake.clone(), Box::new(Answer(false, Arc::new(Mutex::new(0)))), Box::new(MemoryAudit::default()), false);
+        let click = Action { element: Some(1), ..act("click") };
+        let mut s = Script(vec![click.clone(), click.clone(), act("done")], vec![]);
+        let r = run_task(&desk, &mut s, "open projekty", Mode::Tree, 4, Duration::ZERO);
+        assert!(!r.steps[0].detail.contains("same as the previous"));
+        assert!(r.steps[1].detail.contains("same as the previous step"), "{}", r.steps[1].detail);
+        assert!(s.1[2].contains("do something else"), "{:?}", s.1);
     }
 
     #[test]

@@ -68,8 +68,10 @@ rust/
 4. **MCP server** – `rmcp` with the same tools; handshake test like the
    Python one (no desktop).
 5. **Local model loop + bench** – `run`, `bench synthetic|grounding|tasks`.
-6. **Popup menus** – polling of popup toplevels (see table); new feature,
-   not in Python. Popup elements are acted on through AT-SPI actions only
+6. **Popup menus** – Qt does not list popups among the app's children, so
+   a thread listens to AT-SPI `object:state-changed:showing` events and
+   remembers shown menus (`MenuWatch`); `observe` lists the ones still
+   showing first. New feature, not in Python. Popup elements are acted on through AT-SPI actions only
    until their coordinates are confirmed live.
 7. **libei** instead of uinput – deferred, see [libei.md](libei.md): every
    `ashpd` release needs zbus 6 while `atspi` is on zbus 5 (two D-Bus stacks
