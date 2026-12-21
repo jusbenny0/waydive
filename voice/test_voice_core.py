@@ -61,7 +61,7 @@ class Claude(unittest.TestCase):
         a = vc.claude_args("otevři stažené", "/tmp/m.json")
         self.assertEqual(a[:2], ["-p", "otevři stažené"])
         self.assertEqual(a[a.index("--tools") + 1], "")
-        self.assertEqual(a[a.index("--allowedTools") + 1], "mcp__waydive")
+        self.assertEqual(a[a.index("--allowedTools") + 1], "mcp__waydive,mcp__waydive-shell")
         self.assertIn("--strict-mcp-config", a)
         self.assertNotIn("--resume", a)
         self.assertEqual(vc.claude_args("x", "m", resume="abc")[-2:], ["--resume", "abc"])
@@ -74,6 +74,9 @@ class Claude(unittest.TestCase):
     def test_mcp_config(self):
         self.assertEqual(vc.mcp_config("/b/waydive")["mcpServers"]["waydive"], {"command": "/b/waydive", "args": ["mcp"], "env": {}})
         self.assertEqual(vc.mcp_config("w", True)["mcpServers"]["waydive"]["env"], {"WAYDIVE_DRY_RUN": "1"})
+        c = vc.mcp_config("w", False, "/run/s", ["py", "shell_mcp.py"])["mcpServers"]
+        self.assertEqual(c["waydive"]["env"], {"WAYDIVE_PRESENCE_SOCK": "/run/s"})
+        self.assertEqual(c["waydive-shell"], {"command": "py", "args": ["shell_mcp.py"], "env": {}})
 
 
 class Events(unittest.TestCase):

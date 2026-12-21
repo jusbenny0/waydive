@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Waydive hlas: a small window you talk to; Claude Haiku drives the KDE
-desktop through the waydive MCP server.
+"""Waydive hlas: a bar at the top of the screen you talk to; Claude Haiku
+drives the KDE desktop through the waydive MCP server, shows its own cursor
+flying to each click, answers aloud, and steps back while you use the mouse.
 
-    waydive-voice            open the window (or show it) and listen
+    waydive-voice            show the bar and listen
     waydive-voice --toggle   for a KDE shortcut: listen / finish listening /
                              stop the running task
     waydive-voice --stop     stop listening and the running task
@@ -13,9 +14,14 @@ desktop through the waydive MCP server.
 Speech: PipeWire (`pw-record`) -> faster-whisper on this machine (nothing
 leaves the computer). The transcript goes to `claude -p` with the model
 claude-haiku-5-5, the user's own Claude login, only the waydive tools
-(`--tools ""`, `--strict-mcp-config`) and a short Czech system prompt.
+(`--tools ""`, `--strict-mcp-config`), a restricted terminal tool
+(shell_mcp.py) and a short Czech system prompt. Before every input waydive
+tells the bar (WAYDIVE_PRESENCE_SOCK): its cursor flies there first, and
+while the user moves the mouse or types, the action waits (Cancel/Continue).
+Answers are spoken with piper (local); the speaker button mutes.
 Env: WAYDIVE_BIN, WAYDIVE_STT_MODEL (large-v3-turbo), WAYDIVE_STT_DEVICE
-(cpu), WAYDIVE_VOICE_MODEL, WAYDIVE_DRY_RUN=1 (tools see but change nothing).
+(cpu), WAYDIVE_VOICE_MODEL, WAYDIVE_DRY_RUN=1 (tools see but change nothing),
+WAYDIVE_CURSOR=off (no cursor animation, no waiting), WAYDIVE_VOICE_MUTE=1.
 """
 from __future__ import annotations
 
@@ -36,6 +42,10 @@ from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit, QPlai
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import voice_core as vc  # noqa: E402
+import layer_shell  # noqa: E402
+import skin  # noqa: E402
+from input_watch import InputWatch  # noqa: E402
+from tts import Speaker  # noqa: E402
 
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,6 +58,9 @@ STT_DEVICE = os.environ.get("WAYDIVE_STT_DEVICE", "cpu")
 DRY = os.environ.get("WAYDIVE_DRY_RUN") == "1"
 RESUME_WITHIN_S = 300      # a new command within 5 min continues the conversation
 UNLOAD_AFTER_S = 600       # free the speech model's ~2 GB RAM after 10 idle minutes
+HIDE_AFTER_S = 8           # the bar hides when nothing happens (the shortcut brings it back)
+CURSOR = os.environ.get("WAYDIVE_CURSOR", "on") != "off"
+PRESENCE_SOCK = STATE / "presence.sock"
 
 
 def claude_bin() -> str:
@@ -77,6 +90,16 @@ def active_window() -> tuple[str, str]:
 
 def activate(wid: str) -> None:
     subprocess.run(["kdotool", "windowactivate", wid], capture_output=True, timeout=2)
+
+
+def pointer_position() -> tuple[int, int] | None:
+    """Global pointer position via kdotool ('x:643 y:575 screen:1 …')."""
+    try:
+        out = subprocess.run(["kdotool", "getmouselocation"], capture_output=True, text=True, timeout=2).stdout
+        f = dict(kv.split(":", 1) for kv in out.split() if ":" in kv)
+        return int(f["x"]), int(f["y"])
+    except (OSError, subprocess.TimeoutExpired, KeyError, ValueError):
+        return None
 
 
 # ------------------------------------------------------------------- audio
@@ -196,9 +219,12 @@ class Transcriber(QObject):
 
 # ------------------------------------------------------------------ window
 class VoiceWindow(QWidget):
+    tts_state = pyqtSignal(str)
+    user_active = pyqtSignal()
+
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Waydive hlas")
+        self.setWindowTitle("Waydive hlas")  # the log panel; the bar is the main UI
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.resize(460, 320)
@@ -240,7 +266,7 @@ class VoiceWindow(QWidget):
         QShortcut(QKeySequence("Escape"), self, activated=self.stop_all)
 
         self.rec = Recorder()
-        self.rec.level.connect(lambda db: self.meter.setValue(int(max(0, db + 60))))
+        self.rec.level.connect(self.on_level)
         self.rec.state.connect(self.on_rec_state)
         self.rec.finished.connect(self.on_audio)
         self.stt = Transcriber()
@@ -262,7 +288,20 @@ class VoiceWindow(QWidget):
 
         STATE.mkdir(parents=True, exist_ok=True)
         self.mcp_file = STATE / "mcp.json"
-        self.mcp_file.write_text(json.dumps(vc.mcp_config(WAYDIVE_BIN, DRY)), encoding="utf-8")
+        shell = [sys.executable, str(Path(__file__).resolve().parent / "shell_mcp.py")]
+        self.mcp_file.write_text(json.dumps(vc.mcp_config(WAYDIVE_BIN, DRY, str(PRESENCE_SOCK) if CURSOR else None, shell)),
+                                 encoding="utf-8")
+        self.answer = ""
+        self.paused = False
+        self.pending: list[QLocalSocket] = []   # waydive actions waiting for "go"
+        self.muted = os.environ.get("WAYDIVE_VOICE_MUTE") == "1"
+        self.setup_bar()
+        self.setup_cursor()
+        self.speaker = Speaker(on_state=lambda st: self.tts_state.emit(st))
+        self.tts_state.connect(self.on_tts_state)
+        self.user_active.connect(self.on_user_active)
+        self.watch = InputWatch(on_active=lambda: self.user_active.emit())
+        self.hide_timer = QTimer(self, singleShot=True, interval=HIDE_AFTER_S * 1000, timeout=self.maybe_hide_bar)
 
         self.poll = QTimer(self, interval=700, timeout=self.track_foreign)
         self.poll.start()
@@ -277,6 +316,153 @@ class VoiceWindow(QWidget):
             self.add("error", p)
         if DRY:
             self.add("info", "Zkušební režim: nástroje vidí plochu, ale nic nemění.")
+        if self.watch.error:
+            self.add("info", f"Vstupní zařízení: {self.watch.error} (pauza při pohybu myši nepůjde)")
+
+    # ------------------------------------------------------------ bar
+    def setup_bar(self):
+        self.bar = skin.TopBar()
+        self.bar.setWindowTitle("Waydive lišta")
+        self.bar.muted = self.muted
+        self.bar_layer = layer_shell.make_layer(self.bar, layer=layer_shell.LAYER_TOP, anchors=layer_shell.ANCHOR_TOP,
+                                                keyboard=layer_shell.KEYBOARD_NONE, margins=(0, 10, 0, 0))
+        if not self.bar_layer:  # X11/offscreen: an ordinary frameless always-on-top window
+            self.bar.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                                    | Qt.WindowType.Tool)
+            self.bar.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            scr = QApplication.primaryScreen().geometry()
+            self.bar.move(scr.x() + (scr.width() - self.bar.width()) // 2, scr.y() + 10)
+        self.bar.mic.connect(self.on_mic)
+        self.bar.mute.connect(self.on_mute)
+        self.bar.stop.connect(self.stop_all)
+        self.bar.cancel.connect(self.stop_all)
+        self.bar.resume.connect(self.resume)
+        self.bar.panel.connect(lambda: self.hide() if self.isVisible() else self.show())
+
+    def bar_state(self, state: str, text: str | None = None):
+        self.bar.set_state(state, text)
+        if not self.bar.isVisible():
+            self.bar.show()
+        self.hide_timer.stop()
+        if state in ("idle", "done", "error"):
+            self.hide_timer.start()
+
+    def maybe_hide_bar(self):
+        if self.proc is None and not self.listening and not self.transcribing and not self.isVisible():
+            self.bar.hide()
+
+    def on_mic(self):
+        if self.listening:
+            self.rec.stop()
+        elif self.proc is None and not self.transcribing:
+            self.listen()
+
+    def on_mute(self):
+        self.muted = not self.muted
+        self.bar.muted = self.muted
+        self.bar.update()
+        if self.muted:
+            self.speaker.stop()
+
+    def on_tts_state(self, st: str):
+        if st == "speaking" and self.proc is None:
+            self.bar_state("speaking", self.answer)
+        elif st == "done" and self.proc is None and not self.listening:
+            self.bar_state("done", self.answer)
+
+    # --------------------------------------------------------- cursor
+    def setup_cursor(self):
+        self.driver = skin.CursorDriver()
+        self.driver.idle.connect(self.maybe_hide_overlays)
+        self.overlays = []
+        if CURSOR:
+            for scr in QApplication.screens():
+                g = scr.geometry()
+                o = skin.CursorOverlay(self.driver, (g.x(), g.y()))
+                if not layer_shell.make_layer(o, layer=layer_shell.LAYER_OVERLAY, anchors=15, zone=-1, screen=scr):
+                    o.setGeometry(g)
+                self.overlays.append(o)
+        self.presence = QLocalServer(self)
+        QLocalServer.removeServer(str(PRESENCE_SOCK))
+        if CURSOR and not self.presence.listen(str(PRESENCE_SOCK)):
+            self.add("error", f"presence socket: {self.presence.errorString()}")
+        self.presence.newConnection.connect(self.on_presence_conn)
+
+    def show_overlays(self):
+        for o in self.overlays:
+            if not o.isVisible():
+                o.show()
+
+    def maybe_hide_overlays(self):
+        if self.proc is None:
+            for o in self.overlays:
+                o.hide()
+
+    def on_presence_conn(self):
+        while (c := self.presence.nextPendingConnection()) is not None:
+            c.readyRead.connect(lambda c=c: self.on_presence_line(c))
+
+    def on_presence_line(self, c: QLocalSocket):
+        if not c.canReadLine():
+            return
+        try:
+            req = json.loads(bytes(c.readLine()).decode())
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self.reply(c, "go")
+            return
+        if self.proc is None:  # stopped meanwhile
+            self.reply(c, "cancel the user stopped the task")
+            return
+        kind, x, y = req.get("kind", ""), req.get("x"), req.get("y")
+        if req.get("desc"):
+            self.bar_state("paused" if self.paused else "working", "→ " + str(req["desc"])[:90])
+        if x is None or y is None or not self.overlays:
+            self.go_when_free(c)
+            return
+        self.show_overlays()
+        if not self.driver.placed:
+            p = pointer_position()
+            self.driver.place(*(p or (x, y)))
+        self.driver.fly(x, y, click=kind == "click", on_arrive=lambda: self.go_when_free(c))
+
+    def go_when_free(self, c: QLocalSocket):
+        if self.paused:
+            self.pending.append(c)
+        else:
+            self.reply(c, "go")
+
+    @staticmethod
+    def reply(c: QLocalSocket, answer: str):
+        if c.state() == QLocalSocket.LocalSocketState.ConnectedState:
+            c.write((answer + "\n").encode())
+            c.flush()
+            c.disconnectFromServer()
+
+    def release_pending(self, answer: str):
+        pend, self.pending = self.pending, []
+        for c in pend:
+            self.reply(c, answer)
+
+    # ---------------------------------------------------- user priority
+    def on_user_active(self):
+        if self.proc is None or self.paused:
+            return
+        self.paused = True
+        self.add("info", "Pauza: uživatel převzal myš nebo klávesnici.")
+        self.watch.armed = False
+        self.driver.set_paused(True)
+        self.bar_state("paused", "")
+
+    def resume(self):
+        if not self.paused:
+            return
+        self.paused = False
+        self.add("info", "Pokračuji.")
+        self.driver.set_paused(False)
+        self.watch.quiet(1.2)  # the click on Continue itself is not "taking the mouse"
+        self.watch.armed = self.proc is not None
+        self.bar_state("working", "Pokračuji…")
+        self.release_pending("go")
 
     # ---------------------------------------------------------------- ui
     def set_status(self, s: str):
@@ -302,6 +488,7 @@ class VoiceWindow(QWidget):
     def fail(self, msg: str):
         self.add("error", msg)
         self.set_status("Připraveno")
+        self.bar_state("error", msg)
         self.busy(False)
 
     def busy(self, on: bool):
@@ -322,7 +509,13 @@ class VoiceWindow(QWidget):
         self.busy(True)
         self.heard.setText("")
         self.set_status("Poslouchám… (mluv, ticho = konec)")
+        self.speaker.stop()
+        self.bar_state("listening", "Mluv, ticho = konec")
         self.rec.start()
+
+    def on_level(self, db: float):
+        self.meter.setValue(int(max(0, db + 60)))
+        self.bar.level = max(0.0, min(1.0, (db + 55) / 40))
 
     def on_rec_state(self, s: str):
         if s == "speaking":
@@ -336,9 +529,11 @@ class VoiceWindow(QWidget):
         if audio is None:
             if not self.status.text().startswith("Zastaveno"):
                 self.set_status("Nic jsem neslyšel")
+                self.bar_state("idle", "Nic jsem neslyšel")
             self.busy(False)
             return
         self.set_status("Přepisuji…")
+        self.bar_state("transcribing", "")
         self.transcribing = True
         self.stt.transcribe(audio, self.gen)
 
@@ -360,6 +555,10 @@ class VoiceWindow(QWidget):
         self.entry.clear()
         self.heard.setText("„" + text + "“")
         self.add("you", text)
+        self.answer = ""
+        self.paused = False
+        self.driver.placed = False
+        self.bar_state("working", "„" + text + "“")
         # the tools act on the active window: give the focus back to the
         # window the user was in if ours took it (button click, typing)
         _, cls = active_window()
@@ -384,6 +583,8 @@ class VoiceWindow(QWidget):
         self.t0 = time.time()
         self.busy(True)
         self.set_status("Pracuji…" + (" (navazuji)" if resume else ""))
+        self.watch.quiet(0.8)
+        self.watch.armed = True
         p.start(claude_bin(), vc.claude_args(text, str(self.mcp_file), resume))
         p.closeWriteChannel()
 
@@ -404,6 +605,9 @@ class VoiceWindow(QWidget):
             for line in vc.describe_event(o):
                 if line.kind == "say":
                     self.set_status(line.text[:80])
+                    self.answer = line.text
+                elif line.kind == "tool" and not self.paused:
+                    self.bar_state("working", line.text)
                 self.add(line.kind, line.text)
 
     def on_proc_error(self, err):
@@ -415,6 +619,12 @@ class VoiceWindow(QWidget):
     def on_finished(self, code, _status):
         self.proc = None
         self.last_done = time.time()
+        self.watch.armed = False
+        self.paused = False
+        self.driver.set_paused(False)
+        self.release_pending("cancel the task ended")
+        if not self.driver.busy():
+            self.maybe_hide_overlays()
         if self.saw_auth_problem:
             self.add("error", vc.AUTH_HINT)
             self.session = None
@@ -424,11 +634,26 @@ class VoiceWindow(QWidget):
             self.add("error", f"claude skončil s kódem {code} (podrobnosti v {STATE / 'log.txt'})")
         if self.status.text().startswith("Pracuji"):
             self.set_status("Připraveno")
+        if self.saw_auth_problem:
+            self.bar_state("error", vc.AUTH_HINT)
+        elif self.stopped:
+            self.bar_state("idle", "Zastaveno")
+        elif code not in (0, None):
+            self.bar_state("error", "Něco se nepovedlo (podrobnosti: klikni na lištu)")
+        else:
+            self.bar_state("done", self.answer or "Hotovo")
+            if self.answer and not self.muted:
+                self.speaker.say(self.answer)
         self.busy(False)
 
     # -------------------------------------------------------------- stop
     def stop_all(self):
         self.gen += 1
+        self.speaker.stop()
+        self.watch.armed = False
+        self.paused = False
+        self.driver.set_paused(False)
+        self.release_pending("cancel the user stopped the task")
         if self.listening:
             self.rec.cancel()
         if self.transcribing:
@@ -441,6 +666,7 @@ class VoiceWindow(QWidget):
             self.proc.terminate()
             QTimer.singleShot(2000, lambda p=self.proc: p and p.state() != QProcess.ProcessState.NotRunning and p.kill())
         self.set_status("Zastaveno")
+        self.bar_state("idle", "Zastaveno")
 
     def toggle(self):
         """KDE shortcut: listen; while listening finish now; while working stop."""
@@ -449,8 +675,6 @@ class VoiceWindow(QWidget):
         elif self.listening:
             self.rec.stop()
         else:
-            if not self.isVisible():
-                self.show()
             self.listen()
 
     def command(self, cmd: str):
@@ -462,8 +686,13 @@ class VoiceWindow(QWidget):
             self.stop_all()
             QApplication.quit()
         elif cmd == "show":
-            self.show()
             self.listen()
+        elif cmd == "panel":
+            self.show()
+        elif cmd == "pause":
+            self.on_user_active()
+        elif cmd == "resume":
+            self.resume()
         elif cmd.startswith("say:"):
             self.run_agent(cmd[4:].strip())
         elif cmd.startswith("wav:"):
@@ -506,7 +735,8 @@ def send(cmd: str) -> bool:
 
 def main():
     args = sys.argv[1:]
-    cmd = {"--toggle": "toggle", "--stop": "stop", "--quit": "quit"}.get(args[0] if args else "", "show")
+    cmd = {"--toggle": "toggle", "--stop": "stop", "--quit": "quit", "--panel": "panel",
+           "--pause": "pause", "--resume": "resume"}.get(args[0] if args else "", "show")
     if args[:1] == ["--say"] and len(args) > 1:
         cmd = "say:" + " ".join(args[1:])
     elif args[:1] == ["--wav"] and len(args) > 1:
@@ -523,6 +753,8 @@ def main():
     server = QLocalServer()
     server.listen(SOCKET)
     w = VoiceWindow()
+    if "--panel" in args:
+        w.show()
 
     def on_conn():
         c = server.nextPendingConnection()
@@ -531,7 +763,7 @@ def main():
         c.disconnectFromServer()
 
     server.newConnection.connect(on_conn)
-    w.show()
+    w.bar_state("idle", "")
     if first:
         QTimer.singleShot(300, lambda: w.command(first))
     elif cmd == "toggle" or os.environ.get("WAYDIVE_VOICE_NO_LISTEN") != "1":

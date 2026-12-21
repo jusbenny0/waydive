@@ -16,7 +16,7 @@ import random
 import time
 from collections import deque
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath,
                          QPen, QRadialGradient)
 from PyQt6.QtWidgets import QWidget
@@ -104,6 +104,7 @@ class TopBar(QWidget):
     stop = pyqtSignal()
     cancel = pyqtSignal()
     resume = pyqtSignal()
+    panel = pyqtSignal()
 
     H = 56
 
@@ -306,6 +307,8 @@ class TopBar(QWidget):
         name = self.hit(e.position())
         if name:
             getattr(self, name).emit()
+        else:
+            self.panel.emit()
 
 
 # ---------------------------------------------------------- agent cursor
@@ -441,37 +444,82 @@ def paint_cursor(p: QPainter, m: CursorModel, now: float, label: str = "Waydive"
     p.drawText(tag, Qt.AlignmentFlag.AlignCenter, label)
 
 
-class CursorOverlay(QWidget):
-    """Full-screen click-through layer (layer-shell overlay on Wayland)."""
+class CursorDriver(QObject):
+    """Owns the cursor model and its 60 fps clock; repaints every overlay
+    (one per screen). Coordinates are global (as waydive's)."""
+    idle = pyqtSignal()
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    def __init__(self):
+        super().__init__()
         self.model = CursorModel()
+        self.overlays: list["CursorOverlay"] = []
         self.t0 = time.monotonic()
         self.timer = QTimer(self, interval=16, timeout=self._tick)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.placed = False
 
     def now(self) -> float:
         return time.monotonic() - self.t0
 
-    def fly(self, x: float, y: float, click: bool = True):
+    def place(self, x: float, y: float):
+        self.model.pos = (x, y)
+        self.placed = True
+
+    def fly(self, x: float, y: float, click: bool = True, on_arrive=None):
         m = self.model
         m.visible = True
-        if click:
-            m.on_arrive = lambda: (m.click(self.now()), setattr(m, "on_arrive", None))
-        m.fly((x, y), self.now())
+
+        def arrived():
+            m.on_arrive = None
+            if click:
+                m.click(self.now())
+            if on_arrive:
+                on_arrive()
+        m.on_arrive = arrived
+        m.fly((float(x), float(y)), self.now())
         self.timer.start()
 
+    def set_paused(self, on: bool):
+        self.model.paused = on
+        self._repaint()
+
+    def hide_cursor(self):
+        self.model.visible = False
+        self._repaint()
+
+    def _repaint(self):
+        for o in self.overlays:
+            o.update()
+
+    def busy(self) -> bool:
+        m = self.model
+        return m.path is not None or bool(m.ripples) or bool(m.trail)
+
     def _tick(self):
-        now = self.now()
-        self.model.tick(now)
-        self.update()
-        if self.model.path is None and not self.model.ripples and not self.model.trail:
+        self.model.tick(self.now())
+        self._repaint()
+        if not self.busy():
             self.timer.stop()
+            self.idle.emit()
+
+
+class CursorOverlay(QWidget):
+    """Full-screen, click-through layer on one screen (layer-shell overlay on
+    Wayland); paints the shared driver's cursor translated to this screen."""
+
+    def __init__(self, driver: CursorDriver, origin: tuple[int, int]):
+        super().__init__()
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                            | Qt.WindowType.WindowTransparentForInput | Qt.WindowType.Tool)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.driver = driver
+        self.origin = origin
+        driver.overlays.append(self)
 
     def paintEvent(self, _):
         p = QPainter(self)
-        paint_cursor(p, self.model, self.now())
+        p.translate(-self.origin[0], -self.origin[1])
+        paint_cursor(p, self.driver.model, self.driver.now())
         p.end()

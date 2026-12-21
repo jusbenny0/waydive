@@ -31,5 +31,26 @@ class Policy(unittest.TestCase):
         self.assertFalse(decide("ls | wc -l").destructive)
 
 
+class Server(unittest.TestCase):
+    def test_tool_calls(self):
+        import os, tempfile
+        os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
+        import importlib, shell_mcp
+        importlib.reload(shell_mcp)
+        out, err = shell_mcp.run_command({"command": "echo ahoj"})
+        self.assertEqual((out, err), ("exit 0\nahoj", False))
+        asked = []
+        out, err = shell_mcp.run_command({"command": "rm /nonexistent-x"}, asker=lambda c, r, d: asked.append((c, d)) or False)
+        self.assertTrue(err and "did not allow" in out)
+        self.assertEqual(asked, [("rm /nonexistent-x", True)])
+        out, err = shell_mcp.run_command({"command": "sudo id"}, asker=lambda *a: self.fail("must not ask"))
+        self.assertTrue(err and out.startswith("REFUSED"))
+        out, err = shell_mcp.run_command({"command": "ls | head -1", "cwd": "/"}, asker=lambda *a: True)
+        self.assertFalse(err)
+        r = shell_mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        self.assertEqual(r["result"]["tools"][0]["name"], "run_command")
+        self.assertIsNone(shell_mcp.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+
+
 if __name__ == "__main__":
     unittest.main()

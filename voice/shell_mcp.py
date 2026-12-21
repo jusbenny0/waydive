@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Small MCP server (stdio) with one tool, `run_command`, for the voice
+window's agent. Read-only commands from shell_policy run at once; anything
+else opens a dialog (default No, 60 s timeout = No); some are refused.
+Output is cut to 4000 characters, the command is killed after 30 s.
+Every call is logged locally to ~/.local/state/waydive-voice/shell.log.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from shell_policy import decide  # noqa: E402
+
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "waydive-voice"
+DRY = os.environ.get("WAYDIVE_DRY_RUN") == "1"
+TIMEOUT_S = 30
+MAX_OUT = 4000
+
+TOOL = {
+    "name": "run_command",
+    "description": (
+        "Run one terminal command on the user's computer (bash, in the home folder unless cwd is given) "
+        "and get its output. Read-only commands (ls, df, free, git status, pacman -Q, journalctl, find, grep …) "
+        "run at once. Anything that changes the system asks the user first and may be denied; sudo, curl, ssh, "
+        "dd and similar are refused. Prefer this over typing into a terminal window."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "command": {"type": "string", "description": "The command line, e.g. 'df -h'"},
+            "cwd": {"type": "string", "description": "Working folder, default the home folder"},
+        },
+        "required": ["command"],
+    },
+}
+
+
+def log(rec: dict) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    rec = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), **rec}
+    with open(STATE / "shell.log", "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def ask_user(command: str, reason: str, destructive: bool) -> bool:
+    warn = "\n\n⚠ Tento příkaz může mazat nebo měnit data." if destructive else ""
+    text = f"Waydive (hlasové okno) chce spustit příkaz:\n\n{command}\n\nProč se ptám: {reason}{warn}"
+    try:
+        r = subprocess.run(["zenity", "--question", "--title=Waydive: potvrď příkaz", f"--text={text}",
+                            "--ok-label=Spustit jednou", "--cancel-label=Zamítnout", "--default-cancel",
+                            "--timeout=60", "--no-markup", "--width=480"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False  # no dialog = no
+    return r.returncode == 0
+
+
+def run_command(args: dict, asker=ask_user) -> tuple[str, bool]:
+    command = str(args.get("command", ""))
+    cwd = os.path.expanduser(str(args.get("cwd") or "~"))
+    d = decide(command)
+    if d.action == "refuse":
+        log({"command": command, "decision": "refused", "reason": d.reason})
+        return f"REFUSED: {d.reason}", True
+    if not Path(cwd).is_dir():
+        return f"no such folder: {cwd}", True
+    if d.action == "ask":
+        if DRY:
+            log({"command": command, "decision": "dry-run", "reason": d.reason})
+            return f"dry-run: would ask the user ({d.reason}) and run: {command}", False
+        if not asker(command, d.reason, d.destructive):
+            log({"command": command, "decision": "denied", "reason": d.reason})
+            return "NOT DONE: the user did not allow this command", True
+    try:
+        if d.argv is not None:
+            p = subprocess.run(d.argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_S, stdin=subprocess.DEVNULL)
+        else:
+            p = subprocess.run(["bash", "-c", command], cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_S,
+                               stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        log({"command": command, "decision": d.action, "result": "timeout"})
+        return f"killed after {TIMEOUT_S} s", True
+    except OSError as e:
+        return f"cannot run: {e}", True
+    out = (p.stdout + (("\n[stderr]\n" + p.stderr) if p.stderr.strip() else "")).strip()
+    if len(out) > MAX_OUT:
+        out = out[:MAX_OUT] + f"\n… ({len(out) - MAX_OUT} more characters cut)"
+    log({"command": command, "decision": d.action, "exit": p.returncode})
+    return f"exit {p.returncode}\n{out}", p.returncode != 0
+
+
+def handle(msg: dict) -> dict | None:
+    mid, method = msg.get("id"), msg.get("method")
+    if mid is None:
+        return None
+    if method == "initialize":
+        res = {"protocolVersion": msg.get("params", {}).get("protocolVersion", "2025-06-18"),
+               "capabilities": {"tools": {}}, "serverInfo": {"name": "waydive-shell", "version": "0.1"}}
+    elif method == "tools/list":
+        res = {"tools": [TOOL]}
+    elif method == "tools/call":
+        p = msg.get("params", {})
+        if p.get("name") != "run_command":
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown tool"}}
+        text, err = run_command(p.get("arguments") or {})
+        res = {"content": [{"type": "text", "text": text}], "isError": err}
+    elif method == "ping":
+        res = {}
+    else:
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"unknown method {method}"}}
+    return {"jsonrpc": "2.0", "id": mid, "result": res}
+
+
+def main() -> None:
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        out = handle(msg)
+        if out is not None:
+            sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

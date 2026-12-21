@@ -23,14 +23,19 @@ Pokyn je přepis řeči a může obsahovat chyby rozpoznávání: odhadni, co t�
 Plochu ovládáš jen nástroji waydive. Začni list_apps nebo observe. Před klikáním
 na souřadnice dej přednost open_path, launch_app, focus_window, click_text,
 find a app_action. Po každé akci ověř výsledek (observe nebo wait_for).
-Okno s titulkem 'Waydive hlas' je tvoje ovládací okno: nikdy na ně neklikej a
-nepiš do něj. Když je aktivní, přepni se nástrojem focus_window do okna, o kterém
-pokyn mluví.
-Potvrzovací dialogy waydive jsou pro člověka: neobcházej je a nezkoušej akci
-jinou cestou, když ji člověk odmítl. Nic nemaž, neodesílej a neplať bez
-výslovného pokynu.
-Až skončíš, odpověz česky jednou krátkou větou, co jsi udělal nebo proč to nešlo.
-Když pokyn nedává smysl, zeptej se jednou krátkou větou a nic nedělej."""
+Na zjištění stavu systému (místo na disku, paměť, soubory, git, balíčky, logy)
+použij run_command místo psaní do okna terminálu. Příkazy, které něco mění, se
+uživatele ptají: navrhuj je jen, když o to žádá.
+Lišta Waydive nahoře na obrazovce a okno 'Waydive hlas' jsou tvoje ovládání:
+nikdy na ně neklikej. Když je okno 'Waydive hlas' aktivní, přepni se nástrojem
+focus_window do okna, o kterém pokyn mluví.
+Potvrzovací dialogy jsou pro člověka: neklikej do nich, neobcházej je a
+nezkoušej akci jinou cestou, když ji člověk odmítl. Když akce skončí zprávou, že
+ji uživatel zrušil, přestaň a nic dalšího nedělej. Nic nemaž, neodesílej a neplať
+bez výslovného pokynu.
+Odpověď se čte nahlas: až skončíš, řekni česky jednou krátkou větou bez
+formátování, co jsi udělal nebo proč to nešlo. Když pokyn nedává smysl, zeptej
+se jednou krátkou větou a nic nedělej."""
 
 
 def rms_db(chunk: bytes) -> float:
@@ -98,9 +103,17 @@ class Endpointer:
         return "speaking"
 
 
-def mcp_config(waydive_bin: str, dry_run: bool = False) -> dict:
+def mcp_config(waydive_bin: str, dry_run: bool = False, presence_sock: str | None = None,
+               shell: list[str] | None = None) -> dict:
+    """waydive (and optionally the restricted terminal server `shell`, a
+    command line). `presence_sock`: where waydive tells the window about each
+    input before it happens (cursor animation, pause while the user has the mouse)."""
     env = {"WAYDIVE_DRY_RUN": "1"} if dry_run else {}
-    return {"mcpServers": {"waydive": {"command": waydive_bin, "args": ["mcp"], "env": env}}}
+    wenv = dict(env, WAYDIVE_PRESENCE_SOCK=presence_sock) if presence_sock else env
+    servers = {"waydive": {"command": waydive_bin, "args": ["mcp"], "env": wenv}}
+    if shell:
+        servers["waydive-shell"] = {"command": shell[0], "args": shell[1:], "env": env}
+    return {"mcpServers": servers}
 
 
 def claude_args(text: str, mcp_file: str, resume: str | None = None, model: str = MODEL) -> list[str]:
@@ -109,7 +122,7 @@ def claude_args(text: str, mcp_file: str, resume: str | None = None, model: str 
     prompt (waydive asks the human itself for risky actions)."""
     a = ["-p", text, "--model", model,
          "--mcp-config", mcp_file, "--strict-mcp-config",
-         "--tools", "", "--allowedTools", "mcp__waydive",
+         "--tools", "", "--allowedTools", "mcp__waydive,mcp__waydive-shell",
          "--output-format", "stream-json", "--verbose",
          "--append-system-prompt", SYSTEM_PROMPT]
     if resume:
