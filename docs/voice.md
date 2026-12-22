@@ -6,7 +6,7 @@ A bar at the top of the screen, modelled on OpenAI's Skydive for ChatGPT on
 the Mac (requested by Adam): you speak, the speech is transcribed on this
 machine, Claude Haiku drives the desktop through waydive, a visible Waydive
 cursor flies to every click, the answer is spoken aloud, and the moment you
-move the mouse or type, Waydive stops and waits (Zrušit / Pokračovat).
+move the mouse or type, Waydive stops and waits (Cancel / Continue).
 
 ![bar states](img/voice-bar-states.png)
 
@@ -15,10 +15,10 @@ move the mouse or type, Waydive stops and waits (Zrušit / Pokračovat).
 | Part | Choice | Why / measured |
 |---|---|---|
 | Bar | `skin.TopBar`, a wlr-layer-shell surface (top layer, anchored top, no keyboard focus) through LayerShellQt called with ctypes (`layer_shell.py`) | never steals the focus from the window Waydive works in; checked in a nested, isolated KWin (`kwin_wayland --virtual`, own runtime dir and D-Bus): 3 layer surfaces, bar at the top centre |
-| States | listening (level bars + "Mluv, ticho = konec"), transcribing, working (current tool), speaking, done, error, paused | hides after 8 s of nothing; the shortcut brings it back; a click on the text opens the log panel |
+| States | listening ("Listening…", a ring on the mic follows your voice), transcribing, working (current tool), speaking, done, error, paused | hides 8 s after idle or done (an error stays); the shortcut brings it back; a click on the text opens the log panel |
 | Waydive cursor | `skin.CursorDriver` + one click-through overlay per screen (layer-shell overlay). Motion v2 (default, `cursor_path_v2.py` / `cursor_paint_v2.py`, see `CURSOR-MOTION-V2.md`): one cubic B-spline per flight (no kinks), smootherstep timing, a flourish only on 360–1100 px moves and about one in eight, never twice in a row; comet trail of the last 0.34 s; ripple 5 → 34 px in 0.62 s; pause greys it softly and eases the flight to a stop. `WAYDIVE_CURSOR_STYLE=v1` brings back the old motion | plain moves ≤ 0.58 s, flourishes ≤ 1.15 s, ends exactly on the target (unit tested, 288 random paths). Typing, keys and scrolling do not wait. `WAYDIVE_CURSOR=off` removes it (actions still wait while you have the mouse) |
 | Presence | waydive (`presence.rs`, env `WAYDIVE_PRESENCE_SOCK`) sends one JSON line before every input (after the safety check, also in a dry run) and waits for `go` / `cancel` | the cursor flies first, then `go`; while paused the answer waits; Stop answers `cancel` and the action is not done. Without the socket nothing waits (other uses of waydive unchanged) |
-| User first | an action held while paused is not done after Pokračovat: waydive gets `cancel` ("the screen may have changed: observe again") and the model looks again, so nothing lands in a window the user opened meanwhile. `input_watch.py` reads `/dev/input/event*` (user in group `input`), counts key/button presses and pointer movement over ~30 px in 0.5 s; waydive's own virtual device is skipped by name; no key codes are kept | checked 21. 12. on this computer: real input activity paused a running task and the click waited. Approving a zenity dialog also counts as activity, so the task pauses after it |
+| User first | an action held while paused is not done after Continue: waydive gets `cancel` ("the screen may have changed: observe again") and the model looks again, so nothing lands in a window the user opened meanwhile. `input_watch.py` reads `/dev/input/event*` (user in group `input`), counts key/button presses and pointer movement over ~30 px in 0.5 s; waydive's own virtual device is skipped by name; no key codes are kept | checked 21. 12. on this computer: real input activity paused a running task and the click waited. Approving a zenity dialog also counts as activity, so the task pauses after it |
 | Speech to text | faster-whisper `base.en`, int8, CPU, English (Adam, 21. 12.); `WAYDIVE_STT_MODEL=large-v3-turbo` as an optional fallback | base.en: 5.5 s of speech in 0.44 s, model 145 MB, ~510 MB for the whole process; large-v3-turbo: 3.5 s, ~2.1 GB. Transcription through the Claude subscription is not possible in a supported way: Claude Code's dictation uses an undocumented websocket with its own OAuth login, and `claude -p` / the API take no audio |
 | Spoken answer | piper 1.9 (`piper-tts` in the venv) with `en_US-lessac-high` → `pw-play` | 0.6 s to synthesize 5.5 s of speech; Whisper transcribed it back word for word (ryan-high misheard "PDF"). Mute button; Stop or a new command cuts it |
 | Model | `claude -p --model claude-haiku-5-5` (the user's Claude Code login) | `--tools ""` (no built-in shell or file edits), `--strict-mcp-config`, allowed: `mcp__waydive`, `mcp__waydive-shell` |
@@ -51,7 +51,7 @@ Audio is never saved or sent; the transcript and what the tools read go to Claud
   and `list_apps` in one task; Stop during a tool call ends `claude` and the
   MCP server; Stop while transcribing drops the transcript.
 * Presence end to end with a stub server: `go` after the flight (0.5 s),
-  pause → the click waits → Pokračovat → `go`; Stop while paused → `cancel`,
+  pause → the click waits → Continue → `go`; Stop while paused → `cancel`,
   nothing done.
 * Microphone path with a fake `pw-record`; TTS round trip through whisper
   (synthesis to a WAV only: playing it through `pw-play` not heard yet).
@@ -109,7 +109,7 @@ huggingface.co/nvidia/parakeet-tdt-0.6b-v3.
   downward by 28 px per line (lines 1–2 end before the buttons, later lines run under them). The buttons stay on
   the first row. Above screen height − 24 px the newest lines stay visible.
 - Agent cursor: the icon set's `cursor` glyph at 44 px in the accent with a white outline and a "Waydive" tag;
-  grey with "Paused" while the user has the mouse. Trail = path of the last 0.24 s, 8 px → 0; click ripple 8 → 30 px in 0.45 s.
+  grey with "Paused" while the user has the mouse. Motion, trail and ripple: see the Waydive cursor row above (v2).
 - Icons come from one set at a time: `voice/icons/<set>/` with the files `mic`, `speaker`, `speaker-muted`,
   `stop`, `pause`, `cursor`, `check`, `warning`, `chevron-down` (`.svg`). Choose with `WAYDIVE_ICONS=<set>`
   (default `tabler`: Tabler Icons outline, MIT, Adam's pick; the overlay cursor uses Tabler's filled `pointer` as `agent-cursor.svg`, hotspot 3.3/24). Bundled, each with its licence: tabler (MIT), phosphor (MIT), material-symbols-rounded (Apache-2.0),
