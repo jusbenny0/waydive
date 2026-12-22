@@ -52,15 +52,55 @@ pub fn resize_png(data: &[u8], target: Option<(u32, u32)>, max_side: Option<u32>
     Ok((out, size, raw))
 }
 
+/// spectacle once grew to 7.7 GB and took the whole desktop down with it (22. 12. 2026):
+/// every capture runs in its own scope with a memory cap, no swap and a time limit.
+pub const SHOT_MEMORY_MAX: &str = "1500M";
+pub const SHOT_TIMEOUT_S: u32 = 10;
+/// Below this much available memory no screenshot is taken at all.
+pub const SHOT_MIN_AVAILABLE_MB: u64 = 2048;
+
+/// The program and arguments for one capture. With systemd-run the cap is enforced by the kernel
+/// (cgroup); without it only the time limit applies.
+pub fn capture_command(mode_flag: &str, file: &std::path::Path, have_systemd_run: bool) -> (String, Vec<String>) {
+    let mut args: Vec<String> = Vec::new();
+    let prog = if have_systemd_run {
+        args.extend(["--user", "--scope", "--collect", "-q"].map(String::from));
+        args.extend(["-p".into(), format!("MemoryMax={SHOT_MEMORY_MAX}"), "-p".into(), "MemorySwapMax=0".into()]);
+        args.push("timeout".into());
+        "systemd-run".to_string()
+    } else {
+        "timeout".to_string()
+    };
+    args.extend(["-k".into(), "2".into(), SHOT_TIMEOUT_S.to_string(), "spectacle".into()]);
+    args.extend(["-b", "-n", "-S", mode_flag, "-o"].map(String::from));
+    args.push(file.to_string_lossy().into_owned());
+    (prog, args)
+}
+
+/// MemAvailable in MB from /proc/meminfo text.
+pub fn available_mb(meminfo: &str) -> Option<u64> {
+    meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")).and_then(|v| v.split_whitespace().next())
+        .and_then(|kb| kb.parse::<u64>().ok()).map(|kb| kb / 1024)
+}
+
+fn have(prog: &str) -> bool {
+    std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(prog).is_file())).unwrap_or(false)
+}
+
 fn spectacle(mode_flag: &str) -> Result<Vec<u8>, String> {
+    if let Some(mb) = std::fs::read_to_string("/proc/meminfo").ok().as_deref().and_then(available_mb) {
+        if mb < SHOT_MIN_AVAILABLE_MB {
+            return Err(format!("not taking a screenshot: only {mb} MB of memory available (need {SHOT_MIN_AVAILABLE_MB} MB)"));
+        }
+    }
     let dir = std::env::temp_dir().join(format!("waydive-shot-{}-{}", std::process::id(), mode_flag.trim_start_matches('-')));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join("shot.png");
-    let status = std::process::Command::new("spectacle")
-        .args(["-b", "-n", "-S", mode_flag, "-o"])
-        .arg(&file)
+    let (prog, args) = capture_command(mode_flag, &file, have("systemd-run"));
+    let status = std::process::Command::new(&prog)
+        .args(&args)
         .output()
-        .map_err(|e| format!("spectacle: {e}"))?;
+        .map_err(|e| format!("{prog}: {e}"))?;
     let data = std::fs::read(&file).map_err(|e| format!("spectacle wrote nothing ({}): {e}", status.status));
     std::fs::remove_dir_all(&dir).ok();
     data
@@ -76,6 +116,27 @@ pub fn capture_active_window(frame: Rect, target: Option<(u32, u32)>, max_side: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_is_capped() {
+        let f = std::path::Path::new("/tmp/x/shot.png");
+        let (prog, a) = capture_command("-a", f, true);
+        assert_eq!(prog, "systemd-run");
+        let j = a.join(" ");
+        assert!(j.contains("--scope") && j.contains("MemoryMax=1500M") && j.contains("MemorySwapMax=0"), "{j}");
+        assert!(j.contains("timeout -k 2 10 spectacle -b -n -S -a -o /tmp/x/shot.png"), "{j}");
+        let (prog, a) = capture_command("-a", f, false);
+        assert_eq!(prog, "timeout");
+        assert_eq!(a[..4], ["-k", "2", "10", "spectacle"]);
+    }
+
+    #[test]
+    fn low_memory_is_read() {
+        let m = "MemTotal:       16146432 kB\nMemFree:  100 kB\nMemAvailable:    1398784 kB\n";
+        assert_eq!(available_mb(m), Some(1366));
+        assert!(available_mb(m).unwrap() < SHOT_MIN_AVAILABLE_MB);
+        assert_eq!(available_mb("MemTotal: 1 kB"), None);
+    }
 
     #[test]
     fn scale_check() {

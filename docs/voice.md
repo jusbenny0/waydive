@@ -145,3 +145,6 @@ huggingface.co/nvidia/parakeet-tdt-0.6b-v3.
 * Focus: after `kdotool windowactivate` KWin can report the window active while no surface has keyboard focus
   (no `wl_keyboard.enter`, no AT-SPI `active`); the first real click fixes it. Typing by element (AT-SPI) is not
   affected; key presses without a click first could go nowhere. Not fixed in code.
+* Screenshots are capped (after a test loop of `spectacle` grew to 7.7 GB and the desktop ran out of memory): each
+  capture runs as `systemd-run --user --scope -p MemoryMax=1500M -p MemorySwapMax=0 timeout -k 2 10 spectacle …`,
+  and none is taken when less than 2 GB of memory is available.
