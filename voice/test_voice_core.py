@@ -76,7 +76,7 @@ class Claude(unittest.TestCase):
         self.assertEqual(vc.mcp_config("w", True)["mcpServers"]["waydive"]["env"], {"WAYDIVE_DRY_RUN": "1"})
         c = vc.mcp_config("w", False, "/run/s", ["py", "shell_mcp.py"])["mcpServers"]
         self.assertEqual(c["waydive"]["env"], {"WAYDIVE_PRESENCE_SOCK": "/run/s"})
-        self.assertEqual(c["waydive-shell"], {"command": "py", "args": ["shell_mcp.py"], "env": {}})
+        self.assertEqual(c["waydive-shell"], {"command": "py", "args": ["shell_mcp.py"], "env": {"WAYDIVE_PRESENCE_SOCK": "/run/s"}})  # commands wait too
 
 
 class Events(unittest.TestCase):

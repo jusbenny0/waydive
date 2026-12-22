@@ -1,4 +1,4 @@
-"""Speak the agent's answer on this machine: piper (Czech voice
+"""Speak the agent's answer on this machine: piper (English voice
 en_US-lessac-high) -> pw-play. Nothing leaves the computer. Without piper
 or the voice file the window simply stays silent (and says so once).
 

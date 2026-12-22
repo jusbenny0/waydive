@@ -62,6 +62,26 @@ def ask_user(command: str, reason: str, destructive: bool) -> bool:
     return r.returncode == 0
 
 
+def wait_turn(command: str) -> str | None:
+    """Ask the voice bar (WAYDIVE_PRESENCE_SOCK) before running: it answers at
+    once, or holds the answer while the user has the mouse. None = go,
+    else the reason it must not run. No bar = go."""
+    path = os.environ.get("WAYDIVE_PRESENCE_SOCK")
+    if not path:
+        return None
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(3)
+            s.connect(path)
+            s.sendall((json.dumps({"kind": "command", "desc": "$ " + command[:80]}) + "\n").encode())
+            s.settimeout(3600)
+            answer = s.makefile().readline().strip()
+    except OSError:
+        return None
+    return None if answer in ("go", "") else answer
+
+
 def _words(command: str) -> list[str]:
     import shlex
     try:
@@ -85,6 +105,10 @@ def run_command(args: dict, asker=ask_user) -> tuple[str, bool]:
     if d.action != "refuse" and any(SECRET.search(r) for r in real):
         log({"command": command, "decision": "refused", "reason": "secret path"})
         return "REFUSED: reads keys, passwords or tokens; the voice window never shows those to the model", True
+    held = wait_turn(command)
+    if held is not None:
+        log({"command": command, "decision": "held", "reason": held})
+        return f"NOT DONE: {held.removeprefix('cancel').strip() or 'cancelled'}", True
     if d.action == "ask":
         if DRY:
             log({"command": command, "decision": "dry-run", "reason": d.reason})
@@ -93,7 +117,7 @@ def run_command(args: dict, asker=ask_user) -> tuple[str, bool]:
             log({"command": command, "decision": "denied", "reason": d.reason})
             return "NOT DONE: the user did not allow this command", True
     # English, unambiguous output for the model ("22. pro" would be misread); the user's locale is kept elsewhere
-    env = {**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "en"}
+    env = {**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "en", "TIME_STYLE": "long-iso"}
     try:
         if d.argv is not None:
             p = subprocess.run(d.argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_S, stdin=subprocess.DEVNULL, env=env)

@@ -15,13 +15,14 @@ Speech: PipeWire (`pw-record`) -> faster-whisper on this machine (nothing
 leaves the computer). The transcript goes to `claude -p` with the model
 claude-haiku-5-5, the user's own Claude login, only the waydive tools
 (`--tools ""`, `--strict-mcp-config`), a restricted terminal tool
-(shell_mcp.py) and a short Czech system prompt. Before every input waydive
+(shell_mcp.py) and a short English system prompt. Before every input waydive
 tells the bar (WAYDIVE_PRESENCE_SOCK): its cursor flies there first, and
-while the user moves the mouse or types, the action waits (Cancel/Continue).
+while the user moves the mouse or types, the action (or terminal command) waits (Cancel/Continue).
 Answers are spoken with piper (local); the speaker button mutes.
 Env: WAYDIVE_BIN, WAYDIVE_STT_MODEL (base.en; large-v3-turbo for more accuracy), WAYDIVE_STT_DEVICE
 (cpu), WAYDIVE_VOICE_MODEL, WAYDIVE_DRY_RUN=1 (tools see but change nothing),
-WAYDIVE_CURSOR=off (no cursor animation, no waiting), WAYDIVE_VOICE_MUTE=1.
+WAYDIVE_CURSOR=off (no cursor animation; actions still wait while you have the mouse),
+WAYDIVE_VOICE_MUTE=1, WAYDIVE_SCREEN, WAYDIVE_MIC, WAYDIVE_SPEAKER, WAYDIVE_CURSOR_STYLE=v1.
 """
 from __future__ import annotations
 
@@ -311,7 +312,7 @@ class VoiceWindow(QWidget):
         STATE.mkdir(parents=True, exist_ok=True)
         self.mcp_file = STATE / "mcp.json"
         shell = [sys.executable, str(Path(__file__).resolve().parent / "shell_mcp.py")]
-        self.mcp_file.write_text(json.dumps(vc.mcp_config(WAYDIVE_BIN, DRY, str(PRESENCE_SOCK) if CURSOR else None, shell)),
+        self.mcp_file.write_text(json.dumps(vc.mcp_config(WAYDIVE_BIN, DRY, str(PRESENCE_SOCK), shell)),
                                  encoding="utf-8")
         self.answer = ""
         self.steps = 0
@@ -370,7 +371,7 @@ class VoiceWindow(QWidget):
         if not self.bar.isVisible():
             self.bar.show()
         self.hide_timer.stop()
-        if state in ("idle", "done", "error"):
+        if state in ("idle", "done"):   # an error stays until the user sees it (click or next command)
             self.hide_timer.start()
 
     def step_suffix(self) -> str:
@@ -425,7 +426,8 @@ class VoiceWindow(QWidget):
                 self.overlays.append(o)
         self.presence = QLocalServer(self)
         QLocalServer.removeServer(str(PRESENCE_SOCK))
-        if CURSOR and not self.presence.listen(str(PRESENCE_SOCK)):
+        # always: without the cursor too, every action and command waits while the user has the mouse
+        if not self.presence.listen(str(PRESENCE_SOCK)):
             self.add("error", f"presence socket: {self.presence.errorString()}")
         self.presence.newConnection.connect(self.on_presence_conn)
 
@@ -583,6 +585,8 @@ class VoiceWindow(QWidget):
     def on_audio(self, audio):
         self.listening = False
         self.meter.setValue(0)
+        if self.proc is not None:   # a typed command took over while the mic was open
+            return
         if audio is None:
             log_file("listen: nothing heard")
             if not self.status.text().startswith("Stopped"):
@@ -608,8 +612,17 @@ class VoiceWindow(QWidget):
 
     # ------------------------------------------------------------- agent
     def run_agent(self, text: str):
-        if not text or self.proc is not None:
+        if not text:
             return
+        if self.proc is not None or self.transcribing:
+            # one task at a time; say so instead of dropping the command silently
+            self.add("error", f"Busy with the last task, not started: {text}")
+            self.bar_state("working" if self.proc is not None else "transcribing",
+                           "Still on the last task. Press Stop first.", self.step_suffix())
+            return
+        if self.listening:          # a typed command wins over the open microphone
+            self.listening = False
+            self.rec.cancel()
         self.entry.clear()
         self.heard.setText("“" + text + "”")
         self.add("you", text)
@@ -798,6 +811,12 @@ def send(cmd: str) -> bool:
 
 def main():
     args = sys.argv[1:]
+    known = {"--toggle", "--stop", "--quit", "--panel", "--pause", "--resume", "--say", "--wav"}
+    if args and (args[0] in ("-h", "--help") or args[0] not in known):
+        print(__doc__.split("\n\n")[0] if args[0] in ("-h", "--help") else f"unknown option {args[0]}", file=sys.stderr)
+        print("usage: waydive-voice [--toggle|--stop|--quit|--panel|--pause|--resume|--say TEXT|--wav FILE]",
+              file=sys.stderr)
+        sys.exit(0 if args[0] in ("-h", "--help") else 2)
     cmd = {"--toggle": "toggle", "--stop": "stop", "--quit": "quit", "--panel": "panel",
            "--pause": "pause", "--resume": "resume"}.get(args[0] if args else "", "show")
     if args[:1] == ["--say"] and len(args) > 1:

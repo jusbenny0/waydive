@@ -115,7 +115,7 @@ def mcp_config(waydive_bin: str, dry_run: bool = False, presence_sock: str | Non
     wenv = dict(env, WAYDIVE_PRESENCE_SOCK=presence_sock) if presence_sock else env
     servers = {"waydive": {"command": waydive_bin, "args": ["mcp"], "env": wenv}}
     if shell:
-        servers["waydive-shell"] = {"command": shell[0], "args": shell[1:], "env": env}
+        servers["waydive-shell"] = {"command": shell[0], "args": shell[1:], "env": wenv}
     return {"mcpServers": servers}
 
 
@@ -226,7 +226,7 @@ def describe_event(o: dict) -> list[Line]:
     elif t == "result":
         secs = (o.get("duration_ms") or 0) / 1000
         if o.get("is_error") or o.get("subtype") != "success":
-            out.append(Line("error", f"Chyba: {_short(o.get('result') or o.get('subtype'), 120)}"))
+            out.append(Line("error", f"Error: {_short(o.get('result') or o.get('subtype'), 120)}"))
         else:
             out.append(Line("done", f"Done in {secs:.1f} s"))
     return out
@@ -242,4 +242,5 @@ def auth_problem(o: dict) -> bool:
     elif o.get("type") == "assistant":
         text = " ".join(c.get("text", "") for c in o.get("message", {}).get("content", []))
     t = text.lower()
-    return "failed to authenticate" in t or "not logged in" in t or "/login" in t
+    # the CLI's own wording only ("Please run /login"), not any answer that mentions /login
+    return "failed to authenticate" in t or "not logged in" in t or "please run /login" in t

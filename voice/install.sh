@@ -25,6 +25,7 @@ need pw-play pipewire
 need kdotool kdotool
 need zenity zenity
 need busctl systemd
+need curl curl
 need claude "Claude Code CLI"
 python3 -c "import PyQt6.QtSvg" 2>/dev/null || missing="$missing PyQt6(python-pyqt6)"
 ls /usr/lib/libLayerShellQtInterface.so.6 /usr/lib64/libLayerShellQtInterface.so.6 >/dev/null 2>&1 \
@@ -56,8 +57,9 @@ HF_HUB_DISABLE_TELEMETRY=1 "$d/.venv/bin/python" -c \
 v="${XDG_DATA_HOME:-$HOME/.local/share}/waydive-voice/piper"
 mkdir -p "$v"
 for f in en_US-lessac-high.onnx en_US-lessac-high.onnx.json; do
-    [ -s "$v/$f" ] || curl -fsSL --retry 5 -o "$v/$f" \
-        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/high/$f"
+    # into .part first: a cut download is never kept as the voice
+    [ -s "$v/$f" ] || { curl -fsSL --retry 5 -o "$v/$f.part" \
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/high/$f" && mv "$v/$f.part" "$v/$f"; }
 done
 
 # ---- command, menu entry, shortcut ----
