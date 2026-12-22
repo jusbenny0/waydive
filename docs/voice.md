@@ -148,3 +148,11 @@ huggingface.co/nvidia/parakeet-tdt-0.6b-v3.
 * Screenshots are capped (after a test loop of `spectacle` grew to 7.7 GB and the desktop ran out of memory): each
   capture runs as `systemd-run --user --scope -p MemoryMax=1500M -p MemorySwapMax=0 timeout -k 2 10 spectacle …`,
   and none is taken when less than 2 GB of memory is available.
+* Keyboard focus (fix for the case above): before keys or paste without a target element, waydive asks AT-SPI whether
+  the active window's frame is `active`. If not, it clicks the middle of the title bar once and checks again; if
+  there is no title bar or it still has no keyboard, the action is refused and nothing is typed. `observe` says
+  when the window has no keyboard. Covered by unit tests; not yet checked live.
+* The model is told to go back with `focus_window` when another window comes to the front mid-task, and to close
+  menus it opened before it finishes (prompt and MCP guide; not yet checked live).
+* Bar (K8): paused reads "Paused · You have the mouse", speaking shows the speaker icon on the left like working,
+  and done/error have no Stop button (nothing to stop).
