@@ -9,6 +9,7 @@
 
 use atspi::proxy::accessible::{AccessibleProxy, ObjectRefExt};
 use atspi::proxy::action::ActionProxy;
+use atspi::proxy::application::ApplicationProxy;
 use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::editable_text::EditableTextProxy;
 use atspi::proxy::text::TextProxy;
@@ -475,6 +476,23 @@ impl Reader {
         c.grab_focus().await.unwrap_or(false)
     }
 
+    /// Is the app that owns this object a Qt app? (asks the object for its application)
+    async fn toolkit_is_qt(&self, name: &str, path: &str) -> bool {
+        let Ok(b) = AccessibleProxy::builder(self.bus()).destination(name.to_string()) else { return false };
+        let Ok(b) = b.path(path.to_string()) else { return false };
+        let Ok(acc) = b.build().await else { return false };
+        let Ok(app) = acc.get_application().await else { return false };
+        let app_path = app.path_as_str().to_string();
+        // no property cache: Qt answers Get but not GetAll for org.a11y.atspi.Application
+        let Ok(b) = ApplicationProxy::builder(self.bus()).destination(name.to_string()) else { return false };
+        let Ok(b) = b.path(app_path) else { return false };
+        let Ok(a) = b.cache_properties(zbus::proxy::CacheProperties::No).build().await else { return false };
+        match a.toolkit_name().await {
+            Ok(t) => t.to_ascii_lowercase().contains("qt"),
+            Err(e) => { eprintln!("waydive: toolkit_name: {e}"); false }
+        }
+    }
+
     /// Insert `text` at the caret (or at the end). False if unsupported.
     pub async fn insert_text(&self, handle: &str, text: &str) -> bool {
         let Some((name, path)) = split_handle(handle) else { return false };
@@ -492,14 +510,30 @@ impl Reader {
         let Ok(b) = EditableTextProxy::builder(self.bus()).destination(name.to_string()) else { return false };
         let Ok(b) = b.path(path.to_string()) else { return false };
         let Ok(e) = b.build().await else { return false };
-        // length in bytes, like libatspi
-        e.insert_text(pos.max(0), text, text.len() as i32).await.unwrap_or(false)
+        // The length argument is read differently: GTK (and libatspi) take bytes,
+        // Qt resizes a QString to it, so it takes characters. Bytes sent to Qt
+        // made it read past the text and type garbage after Czech diacritics.
+        let qt = self.toolkit_is_qt(name, path).await;
+        e.insert_text(pos.max(0), text, insert_length(text, qt)).await.unwrap_or(false)
     }
+}
+
+/// The InsertText length for a toolkit: characters for Qt, bytes otherwise.
+pub fn insert_length(text: &str, qt: bool) -> i32 {
+    if qt { text.chars().count() as i32 } else { text.len() as i32 }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn insert_length_follows_the_toolkit() {
+        let t = "Příliš žluťoučký kůň úpěl ďábelské ódy.";
+        assert_eq!(insert_length(t, true), 39);   // Qt: characters
+        assert_eq!(insert_length(t, false), 54);  // GTK: bytes
+        assert_eq!(insert_length("abc", true), insert_length("abc", false));
+    }
 
     #[test]
     fn states_map_to_core_names() {
