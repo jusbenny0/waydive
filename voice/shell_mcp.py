@@ -148,7 +148,7 @@ HIDDEN = [".ssh", ".gnupg", ".password-store", ".pki", ".aws", ".kube", ".docker
 def sandbox(argv: list[str], env: dict) -> list[str]:
     if not Path("/usr/bin/bwrap").exists():
         return argv   # (install.sh lists bubblewrap; without it the policy alone decides)
-    b = ["/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+    b = ["/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/var/tmp",
          "--unshare-net", "--unshare-ipc", "--die-with-parent", "--new-session", "--clearenv"]
     for rel in HIDDEN:
         path = os.path.join(HOME, rel)
@@ -159,6 +159,7 @@ def sandbox(argv: list[str], env: dict) -> list[str]:
     for k in ("PATH", "HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SHELL"):
         if os.environ.get(k):
             b += ["--setenv", k, os.environ[k]]
+    b += ["--setenv", "TMPDIR", "/var/tmp"]   # /tmp stays readable (read-only); scratch space is private
     for k in ("LC_ALL", "LANGUAGE", "TIME_STYLE"):
         b += ["--setenv", k, env[k]]
     return b + ["--", *argv]
