@@ -29,8 +29,8 @@ result (observe or wait_for).
 For system facts (disk space, memory, files, git, packages, logs) use
 run_command instead of typing into a terminal window. Commands that change
 anything ask the user; suggest them only when the user asks for it.
-The Waydive bar at the top of the screen and the 'Waydive hlas' window are your
-own controls: never click them. If the 'Waydive hlas' window is active, switch
+The Waydive bar at the top of the screen and the 'Waydive Voice' window are your
+own controls: never click them. If the 'Waydive Voice' window is active, switch
 with focus_window to the window the request is about.
 Confirmation dialogs are for the human: never click them, never work around
 them, and never retry a step another way after the human denied it. If an
@@ -184,7 +184,7 @@ def describe_tool(name: str, inp: dict) -> str:
         btn = inp.get("button")
         return f"{name} {what}" + (f" {btn}" if btn and btn != "left" else "")
     if name == "type_text":
-        return f"type_text „{_short(inp.get('text', ''), 40)}“" + (" + Enter" if inp.get("submit") else "")
+        return f"type_text “{_short(inp.get('text', ''), 40)}”" + (" + Enter" if inp.get("submit") else "")
     if name == "press_key":
         return f"press_key {inp.get('combo', '')}"
     for key in ("text", "path", "desktop_id", "pattern", "query", "name", "app"):
@@ -206,7 +206,7 @@ def describe_event(o: dict) -> list[Line]:
     if t == "system" and o.get("subtype") == "init":
         bad = [s.get("name") for s in o.get("mcp_servers", []) if s.get("status") != "connected"]
         if bad:
-            out.append(Line("error", "MCP server nepřipojen: " + ", ".join(bad)))
+            out.append(Line("error", "MCP server not connected: " + ", ".join(bad)))
     elif t == "assistant":
         for c in o.get("message", {}).get("content", []):
             if c.get("type") == "tool_use":
@@ -219,7 +219,7 @@ def describe_event(o: dict) -> list[Line]:
                 continue
             content = c.get("content")
             if isinstance(content, list):
-                content = " ".join(x.get("text", "[obrázek]" if x.get("type") == "image" else "") for x in content)
+                content = " ".join(x.get("text", "[image]" if x.get("type") == "image" else "") for x in content)
             lines = [x.strip() for x in (content or "").splitlines() if x.strip()]
             first = " | ".join(lines[:2])
             out.append(Line("error" if c.get("is_error") else "result", "  " + _short(first, 90)))
@@ -228,7 +228,7 @@ def describe_event(o: dict) -> list[Line]:
         if o.get("is_error") or o.get("subtype") != "success":
             out.append(Line("error", f"Chyba: {_short(o.get('result') or o.get('subtype'), 120)}"))
         else:
-            out.append(Line("done", f"Hotovo za {secs:.1f} s"))
+            out.append(Line("done", f"Done in {secs:.1f} s"))
     return out
 
 

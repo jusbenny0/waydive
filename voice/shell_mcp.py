@@ -50,11 +50,11 @@ def log(rec: dict) -> None:
 
 
 def ask_user(command: str, reason: str, destructive: bool) -> bool:
-    warn = "\n\n⚠ Tento příkaz může mazat nebo měnit data." if destructive else ""
-    text = f"Waydive (hlasové okno) chce spustit příkaz:\n\n{command}\n\nProč se ptám: {reason}{warn}"
+    warn = "\n\n⚠ This command may delete or change data." if destructive else ""
+    text = f"Waydive (voice bar) wants to run a command:\n\n{command}\n\nWhy it asks: {reason}{warn}"
     try:
-        r = subprocess.run(["zenity", "--question", "--title=Waydive: potvrď příkaz", f"--text={text}",
-                            "--ok-label=Spustit jednou", "--cancel-label=Zamítnout", "--default-cancel",
+        r = subprocess.run(["zenity", "--question", "--title=Waydive: confirm command", f"--text={text}",
+                            "--ok-label=Run once", "--cancel-label=Deny", "--default-cancel",
                             "--timeout=60", "--no-markup", "--width=480"],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:

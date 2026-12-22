@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Waydive hlas: a bar at the top of the screen you talk to; Claude Haiku
+"""Waydive Voice: a bar at the top of the screen you talk to; Claude Haiku
 drives the KDE desktop through the waydive MCP server, shows its own cursor
 flying to each click, answers aloud, and steps back while you use the mouse.
 
@@ -8,7 +8,7 @@ flying to each click, answers aloud, and steps back while you use the mouse.
                              stop the running task
     waydive-voice --stop     stop listening and the running task
     waydive-voice --quit
-    waydive-voice --say "otevři Stažené"   send a typed command (tests, scripts)
+    waydive-voice --say "open Downloads"   send a typed command (tests, scripts)
     waydive-voice --wav file.wav           transcribe a recording instead of the mic
 
 Speech: PipeWire (`pw-record`) -> faster-whisper on this machine (nothing
@@ -246,12 +246,12 @@ class VoiceWindow(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Waydive hlas")  # the log panel; the bar is the main UI
+        self.setWindowTitle("Waydive Voice")  # the log panel; the bar is the main UI
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.resize(460, 320)
 
-        self.status = QLabel("Připraveno")
+        self.status = QLabel("Ready")
         self.status.setFont(QFont(self.font().family(), 11, QFont.Weight.Bold))
         self.meter = QProgressBar()
         self.meter.setRange(0, 60)
@@ -264,8 +264,8 @@ class VoiceWindow(QWidget):
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(500)
         self.entry = QLineEdit()
-        self.entry.setPlaceholderText("nebo napiš pokyn a Enter")
-        self.talk = QPushButton("Mluv")
+        self.entry.setPlaceholderText("or type a command and press Enter")
+        self.talk = QPushButton("Talk")
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setEnabled(False)
 
@@ -293,8 +293,8 @@ class VoiceWindow(QWidget):
         self.rec.finished.connect(self.on_audio)
         self.stt = Transcriber()
         self.stt.done.connect(self.on_text)
-        self.stt.failed.connect(lambda e: self.fail("Přepis selhal: " + e))
-        self.stt.loading.connect(lambda: self.set_status("Načítám model řeči…"))
+        self.stt.failed.connect(lambda e: self.fail("Transcription failed: " + e))
+        self.stt.loading.connect(lambda: self.set_status("Loading the speech model…"))
 
         self.proc: QProcess | None = None
         self.out_buf = b""
@@ -334,20 +334,20 @@ class VoiceWindow(QWidget):
         self.stt.preload()
         problems = []
         if not Path(WAYDIVE_BIN).exists():
-            problems.append(f"chybí {WAYDIVE_BIN} (cargo build --release v rust/)")
+            problems.append(f"missing {WAYDIVE_BIN} (run voice/install.sh)")
         if not Path(claude_bin()).exists() and not shutil.which("claude"):
-            problems.append("chybí příkaz claude (Claude Code CLI)")
+            problems.append("missing the claude command (Claude Code CLI)")
         for p in problems:
             self.add("error", p)
         if DRY:
-            self.add("info", "Zkušební režim: nástroje vidí plochu, ale nic nemění.")
+            self.add("info", "Dry run: the tools see the desktop but change nothing.")
         if self.watch.error:
-            self.add("info", f"Vstupní zařízení: {self.watch.error} (pauza při pohybu myši nepůjde)")
+            self.add("info", f"Input devices: {self.watch.error} (no pause when you move the mouse)")
 
     # ------------------------------------------------------------ bar
     def setup_bar(self):
         self.bar = skin.TopBar()
-        self.bar.setWindowTitle("Waydive lišta")
+        self.bar.setWindowTitle("Waydive bar")
         self.bar.muted = self.muted
         self.bar_layer = layer_shell.make_layer(self.bar, layer=layer_shell.LAYER_TOP, anchors=layer_shell.ANCHOR_TOP,
                                                 keyboard=layer_shell.KEYBOARD_NONE, margins=(0, 12 - skin.TopBar.ST, 0, 0),
@@ -498,7 +498,7 @@ class VoiceWindow(QWidget):
         if self.proc is None or self.paused:
             return
         self.paused = True
-        self.add("info", "Pauza: uživatel převzal myš nebo klávesnici.")
+        self.add("info", "Paused: you took the mouse or keyboard.")
         self.watch.armed = False
         self.driver.set_paused(True)
         self.bar_state("paused", "")
@@ -507,7 +507,7 @@ class VoiceWindow(QWidget):
         if not self.paused:
             return
         self.paused = False
-        self.add("info", "Pokračuji.")
+        self.add("info", "Continuing.")
         self.driver.set_paused(False)
         self.watch.quiet(1.2)  # the click on Continue itself is not "taking the mouse"
         self.watch.armed = self.proc is not None
@@ -540,7 +540,7 @@ class VoiceWindow(QWidget):
 
     def fail(self, msg: str):
         self.add("error", msg)
-        self.set_status("Připraveno")
+        self.set_status("Ready")
         self.bar_state("error", msg)
         self.busy(False)
 
@@ -561,7 +561,7 @@ class VoiceWindow(QWidget):
         self.listening = True
         self.busy(True)
         self.heard.setText("")
-        self.set_status("Poslouchám… (mluv, ticho = konec)")
+        self.set_status("Listening… (speak; a pause ends it)")
         self.speaker.stop()
         self.bar_state("listening", "")
         self.rec.start()
@@ -576,7 +576,7 @@ class VoiceWindow(QWidget):
             self._rec_last = s
             log_file(f"listen: {s}")
         if s == "speaking":
-            self.set_status("Poslouchám… mluvíš")
+            self.set_status("Listening… you are speaking")
         elif s.startswith("error:"):
             self.add("error", s[6:])
 
@@ -585,12 +585,12 @@ class VoiceWindow(QWidget):
         self.meter.setValue(0)
         if audio is None:
             log_file("listen: nothing heard")
-            if not self.status.text().startswith("Zastaveno"):
-                self.set_status("Nic jsem neslyšel")
+            if not self.status.text().startswith("Stopped"):
+                self.set_status("Nothing heard")
                 self.bar_state("idle", "Nothing heard. What should I do?")
             self.busy(False)
             return
-        self.set_status("Přepisuji…")
+        self.set_status("Transcribing…")
         self.bar_state("transcribing", "")
         self.transcribing = True
         self.stt.transcribe(audio, self.gen)
@@ -601,9 +601,9 @@ class VoiceWindow(QWidget):
             self.busy(False)
             return
         if not text:
-            self.fail("Přepis je prázdný.")
+            self.fail("Nothing was understood.")
             return
-        self.add("info", f"přepis {secs:.1f} s")
+        self.add("info", f"transcribed in {secs:.1f} s")
         self.run_agent(text)
 
     # ------------------------------------------------------------- agent
@@ -611,7 +611,7 @@ class VoiceWindow(QWidget):
         if not text or self.proc is not None:
             return
         self.entry.clear()
-        self.heard.setText("„" + text + "“")
+        self.heard.setText("“" + text + "”")
         self.add("you", text)
         self.answer = ""
         self.paused = False
@@ -642,7 +642,7 @@ class VoiceWindow(QWidget):
         self.stopped = False
         self.t0 = time.time()
         self.busy(True)
-        self.set_status("Pracuji…" + (" (navazuji)" if resume else ""))
+        self.set_status("Working…" + (" (continuing the conversation)" if resume else ""))
         self.watch.quiet(0.8)
         self.watch.armed = True
         p.start(claude_bin(), vc.claude_args(text, str(self.mcp_file), resume))
@@ -675,7 +675,7 @@ class VoiceWindow(QWidget):
         # FailedToStart gives no finished signal: without this the window stays busy
         if err == QProcess.ProcessError.FailedToStart:
             self.proc = None
-            self.fail(f"claude nejde spustit ({claude_bin()}): je Claude Code CLI nainstalované?")
+            self.fail(f"cannot start claude ({claude_bin()}): is Claude Code CLI installed?")
 
     def on_finished(self, code, _status):
         self.proc = None
@@ -692,9 +692,9 @@ class VoiceWindow(QWidget):
         elif self.stopped:
             self.session = None  # after Stop the next command starts afresh
         elif code not in (0, None):
-            self.add("error", f"claude skončil s kódem {code} (podrobnosti v {STATE / 'log.txt'})")
-        if self.status.text().startswith("Pracuji"):
-            self.set_status("Připraveno")
+            self.add("error", f"claude ended with code {code} (details in {STATE / 'log.txt'})")
+        if self.status.text().startswith("Working"):
+            self.set_status("Ready")
         if self.saw_auth_problem:
             self.bar_state("error", vc.AUTH_HINT)
         elif self.stopped:
@@ -719,14 +719,14 @@ class VoiceWindow(QWidget):
             self.rec.cancel()
         if self.transcribing:
             self.transcribing = False
-            self.add("error", "Zastaveno.")
+            self.add("error", "Stopped.")
             self.busy(False)
         if self.proc is not None:
             self.stopped = True
-            self.add("error", "Zastaveno.")
+            self.add("error", "Stopped.")
             self.proc.terminate()
             QTimer.singleShot(2000, lambda p=self.proc: p and p.state() != QProcess.ProcessState.NotRunning and p.kill())
-        self.set_status("Zastaveno")
+        self.set_status("Stopped")
         self.bar_state("idle", "Stopped. What should I do?")
 
     def toggle(self):
@@ -803,7 +803,7 @@ def main():
     elif args[:1] == ["--wav"] and len(args) > 1:
         cmd = "wav:" + str(Path(args[1]).resolve())
     app = QApplication(sys.argv)
-    app.setApplicationName("Waydive hlas")
+    app.setApplicationName("Waydive Voice")
     app.setDesktopFileName(APP_ID)
     if send(cmd):  # already running
         return 0

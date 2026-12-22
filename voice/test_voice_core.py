@@ -87,14 +87,14 @@ class Events(unittest.TestCase):
             {"type": "tool_use", "name": "mcp__waydive__click", "input": {"element": 12, "button": "right"}},
             {"type": "tool_use", "name": "mcp__waydive__type_text", "input": {"text": "ahoj", "submit": True}}]}}
         self.assertEqual([l.text for l in vc.describe_event(o)],
-                         ["Otevírám.", "→ open_path ~/Stažené", "→ click [12] right", "→ type_text „ahoj“ + Enter"])
+                         ["Otevírám.", "→ open_path ~/Stažené", "→ click [12] right", "→ type_text “ahoj” + Enter"])
         r = {"type": "user", "message": {"content": [{"type": "tool_result", "is_error": True, "content": [{"type": "text", "text": "NOT DONE: denied\nmore"}]}]}}
         self.assertEqual(vc.describe_event(r)[0].kind, "error")
         self.assertEqual(vc.describe_event(r)[0].text.strip(), "NOT DONE: denied | more")
 
     def test_result_and_auth(self):
         ok = {"type": "result", "subtype": "success", "is_error": False, "duration_ms": 4200, "result": "Hotovo"}
-        self.assertEqual(vc.describe_event(ok)[0].text, "Hotovo za 4.2 s")
+        self.assertEqual(vc.describe_event(ok)[0].text, "Done in 4.2 s")
         bad = {"type": "result", "subtype": "success", "is_error": True, "result": "Failed to authenticate: OAuth session expired"}
         self.assertEqual(vc.describe_event(bad)[0].kind, "error")
         self.assertTrue(vc.auth_problem(bad))

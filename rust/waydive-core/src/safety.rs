@@ -81,7 +81,9 @@ pub struct Verdict {
 /// Waydive's own confirmation dialogs (and the voice window's terminal
 /// dialog) are answered by the human only: no tool may act in them.
 pub fn is_confirmation_dialog(window_class: &str, window_title: &str) -> bool {
-    window_class.eq_ignore_ascii_case("zenity") || window_title == "Confirm action" || window_title.starts_with("Waydive: potvrď")
+    window_class.eq_ignore_ascii_case("zenity") || window_title == "Confirm action"
+        || window_title.starts_with("Waydive: confirm")
+        || window_title.starts_with("Waydive: potvrď")
 }
 
 pub fn assess(ctx: &ActionContext) -> Verdict {
@@ -201,6 +203,7 @@ mod tests {
         assert!(is_confirmation_dialog("zenity", "x"));
         assert!(is_confirmation_dialog("", "Confirm action"));
         assert!(is_confirmation_dialog("", "Waydive: potvrď příkaz"));
+        assert!(is_confirmation_dialog("", "Waydive: confirm command"));
         assert!(!is_confirmation_dialog("org.kde.dolphin", "Stažené"));
     }
 }

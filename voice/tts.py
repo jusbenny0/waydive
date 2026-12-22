@@ -68,10 +68,10 @@ class Speaker:
                 except ImportError:
                     from piper import PiperVoice  # type: ignore
             except ImportError:
-                self.problem = "piper není nainstalovaný (voice/install.sh)"
+                self.problem = "piper is not installed (voice/install.sh)"
                 return None
             if not self.model_path().exists():
-                self.problem = f"chybí hlas {self.model_path()} (voice/install.sh)"
+                self.problem = f"missing voice {self.model_path()} (voice/install.sh)"
                 return None
             try:
                 self.voice = PiperVoice.load(str(self.model_path()))
