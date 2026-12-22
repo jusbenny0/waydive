@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_policy import decide  # noqa: E402
+from shell_policy import SECRET, decide  # noqa: E402
 
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "waydive-voice"
 DRY = os.environ.get("WAYDIVE_DRY_RUN") == "1"
@@ -62,6 +62,14 @@ def ask_user(command: str, reason: str, destructive: bool) -> bool:
     return r.returncode == 0
 
 
+def _words(command: str) -> list[str]:
+    import shlex
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return []
+
+
 def run_command(args: dict, asker=ask_user) -> tuple[str, bool]:
     command = str(args.get("command", ""))
     cwd = os.path.expanduser(str(args.get("cwd") or "~"))
@@ -71,10 +79,16 @@ def run_command(args: dict, asker=ask_user) -> tuple[str, bool]:
         return f"REFUSED: {d.reason}", True
     if not Path(cwd).is_dir():
         return f"no such folder: {cwd}", True
+    # the real files behind relative paths and links: secrets never go to the model
+    real = [os.path.realpath(cwd)] + [os.path.realpath(os.path.join(cwd, os.path.expanduser(w)))
+                                      for w in _words(command)[1:] if not w.startswith("-")]
+    if d.action != "refuse" and any(SECRET.search(r) for r in real):
+        log({"command": command, "decision": "refused", "reason": "secret path"})
+        return "REFUSED: reads keys, passwords or tokens; the voice window never shows those to the model", True
     if d.action == "ask":
         if DRY:
             log({"command": command, "decision": "dry-run", "reason": d.reason})
-            return f"dry-run: would ask the user ({d.reason}) and run: {command}", False
+            return f"NOT RUN (dry run: no dialog was shown, nothing changed). It would have asked the user ({d.reason}).", False
         if not asker(command, d.reason, d.destructive):
             log({"command": command, "decision": "denied", "reason": d.reason})
             return "NOT DONE: the user did not allow this command", True
