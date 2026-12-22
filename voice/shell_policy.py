@@ -8,6 +8,7 @@ Pure logic, unit tested.
 """
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from dataclasses import dataclass
@@ -24,7 +25,8 @@ READ_ONLY = {
 }
 # commands with subcommands: only these subcommands are read-only (an allowlist, never a denylist)
 SUBCOMMANDS = {
-    "git": {"status", "log", "diff", "show", "branch", "remote", "rev-parse", "blame", "shortlog", "describe", "tag"},
+    "git": {"status", "log", "diff", "show", "branch", "rev-parse", "blame", "shortlog", "describe", "tag", "stash",
+            "ls-files"},
     "xdg-mime": {"query"},
     "systemctl": {"status", "is-active", "is-enabled", "list-units", "list-timers", "show"},
     "pacman": {"-Q", "-Qi", "-Ql", "-Qs", "-Si", "-Ss", "-Qe", "-Qm", "-Qdt"},
@@ -40,7 +42,7 @@ NMCLI_OK = {("general", None), ("general", "status"), ("device", None), ("device
 IP_OBJECTS = {"a", "addr", "address", "r", "ro", "route", "l", "link", "n", "neigh"}
 # git subcommands that only list when given no other arguments than these
 GIT_LISTING = {"branch": {"-a", "-r", "-v", "-vv", "--all", "--list", "-l", "--show-current", "--remotes"},
-               "tag": {"-l", "--list", "-n"}, "remote": {"-v", "show", "get-url"}}
+               "tag": {"-l", "--list", "-n"}, "stash": {"list"}}
 # flags that make an otherwise read-only command change things or run others:
 # short letters (also found inside bundles like -uo) and long names (also
 # abbreviated, GNU style: --out = --output; also --name=value)
@@ -52,7 +54,12 @@ WRITING_FLAGS = {
     "tree": ({"--output"}, "o"),
     "file": ({"--compile"}, "C"),
     "sort": ({"--output", "--compress-program"}, "o"),
-    "journalctl": ({"--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync",
+    "ss": ({"--diag", "--kill"}, "DK"),
+    "date": ({"--set"}, "s"),
+    "nmcli": ({"--show-secrets"}, "s"),
+    "pactl": ({"--server"}, "s"),
+    "systemctl": ({"--host", "--machine"}, "HM"),
+    "journalctl": ({"--cursor-file", "--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync",
                     "--setup-keys", "--update-catalog", "--relinquish-var", "--smart-relinquish-var"}, ""),
     "git": ({"--output", "--ext-diff", "--textconv", "--exec-path"}, ""),
 }
@@ -61,8 +68,9 @@ SECRET = re.compile(
     r"(^|/)(\.ssh|\.gnupg|\.password-store|\.pki|\.aws|\.kube|\.docker|keyrings|kwalletd?|"
     r"BraveSoftware|google-chrome|chromium|\.mozilla|\.config/(Claude|gh|hub|rclone)|\.claude|"
     r"\.netrc|\.git-credentials|\.pgpass|\.npmrc|\.pypirc|\.env(\..*)?|shadow|gshadow|"
-    r"environ|[^/]*(id_rsa|id_ed25519|id_ecdsa|token|secret|credential|password|passwd)[^/]*|[^/]*\.(pem|key|p12|pfx|kdbx))(/|$)",
+    r"environ|[^/]*(id_rsa|id_ed25519|id_ecdsa|token|secret|credential|password|_history|logins\.json)[^/]*|[^/]*\.(pem|key|p12|pfx|kdbx))(/|$)",
     re.IGNORECASE)
+HOME = os.path.expanduser("~")
 GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=",
             "-c", "core.pager=cat", "--no-pager"]
 # never, not even with a yes in the dialog
@@ -90,6 +98,7 @@ def decide(command: str) -> Decision:
         return Decision("refuse", "empty command")
     if len(command) > 2000:
         return Decision("refuse", "command too long")
+    command = re.sub(r"(?<![\w/~.-])~(?=/|\s|$)", HOME, command)   # ~ and ~/x are plain paths, no shell needed
     try:
         argv = shlex.split(command)
     except ValueError as e:
@@ -107,8 +116,13 @@ def decide(command: str) -> Decision:
     prog = argv[0].rsplit("/", 1)[-1]
     if "/" in argv[0]:
         return Decision("ask", "runs a program by path", argv, destructive)
-    secret = next((a for a in argv[1:] if SECRET.search(a.split("=", 1)[-1])), None)
-    if secret is not None or (prog == "nmcli" and any(a in ("-s", "--show-secrets") for a in argv)):
+    def pathlike(v):   # search words like "token" are fine; paths to secrets are not
+        return "/" in v or v.startswith(".") or bool(re.search(r"\.(pem|key|p12|pfx|kdbx|env)$|^id_(rsa|ed25519|ecdsa)", v))
+    vals = [a.split("=", 1)[-1] for a in argv[1:]]
+    secret = next((v for v in vals if pathlike(v) and SECRET.search(v)), None)
+    nm_secret = prog == "nmcli" and any(re.fullmatch(r"--?s(h(o(w(-(s(e(c(r(e(t(s)?)?)?)?)?)?)?)?)?)?)?", x) or
+                                        x.startswith("--show-s") for x in argv[1:])
+    if secret is not None or nm_secret or any(x.endswith("show-password") for x in argv):
         return Decision("refuse", "reads keys, passwords or tokens; the voice window never shows those to the model")
     pos = [a for a in argv[1:] if not a.startswith("-")]
     if prog == "nmcli":
@@ -128,15 +142,25 @@ def decide(command: str) -> Decision:
         return Decision("run", "read-only command", argv, False)
     if prog == "ip":
         opts = [a for a in argv[1:] if a.startswith("-")]
-        if any(o not in ("-br", "-brief", "-4", "-6", "-c", "-color", "-s", "-stats", "-d", "-details") for o in opts) \
+        if any(o not in ("-br", "-brief", "-4", "-6", "-c", "-color", "-s", "-stats", "-d", "-details", "-j", "-json",
+                         "-p", "-pretty") for o in opts) \
                 or not pos or pos[0] not in IP_OBJECTS or (len(pos) > 1 and pos[1] not in ("show", "list", "dev")):
             return Decision("ask", "ip may change the network", argv, True)
         return Decision("run", "read-only command", argv, False)
+    if any(v.startswith("/dev/") for v in vals):
+        return Decision("ask", "reads a device", argv, False)
+    if prog == "ps" and any(not x.startswith("-") and "e" in x for x in argv[1:]):
+        return Decision("ask", "ps e shows the environment of processes (may hold tokens)", argv, False)
+    if prog in ("hostname", "date") and pos:
+        if prog == "hostname" or not all(x.startswith("+") for x in pos):
+            return Decision("ask", f"{prog} with an argument changes the system", argv, True)
+    if prog == "git" and len(argv) > 1 and argv[1] == "stash" and pos[1:2] != ["list"]:
+        return Decision("ask", "git stash changes the working tree", argv, True)
     if prog == "git" and len(argv) > 1 and argv[1].startswith("-"):
         return Decision("ask", "git options before the subcommand may change what git does", argv, True)
     if prog in SUBCOMMANDS:
         if prog == "systemctl":
-            sub = next((a for a in argv[1:] if not a.startswith("-")), "")
+            sub = next((a for a in argv[1:] if not a.startswith("-")), "list-units")
         elif prog == "pacman":
             sub = argv[1] if len(argv) > 1 else ""
         else:
@@ -157,7 +181,7 @@ def decide(command: str) -> Decision:
         if prog == "find":
             hit = name in longs
         elif name.startswith("--"):
-            hit = any(l == name or (len(name) >= 4 and l.startswith(name)) for l in longs)
+            hit = any(l == name or (len(name) >= 3 and l.startswith(name)) for l in longs)
         elif name.startswith("-") and len(name) > 1:
             hit = any(ch in shorts for ch in name[1:])
         else:
@@ -167,5 +191,6 @@ def decide(command: str) -> Decision:
     if prog == "uniq" and len(pos) > 1:
         return Decision("ask", "uniq with two files writes the second one", argv, True)
     if prog == "git":
-        argv = ["git", *GIT_SAFE, *argv[1:]]   # a repository's own config cannot start programs
+        extra = ["--no-ext-diff", "--no-textconv"] if argv[1] in ("diff", "log", "show") else []
+        argv = ["git", *GIT_SAFE, argv[1], *extra, *argv[2:]]   # a repository's own config cannot start programs
     return Decision("run", "read-only command", argv, False)

@@ -25,6 +25,7 @@ need pw-play pipewire
 need kdotool kdotool
 need zenity zenity
 need busctl systemd
+need bwrap bubblewrap
 need curl curl
 need claude "Claude Code CLI"
 python3 -c "import PyQt6.QtSvg" 2>/dev/null || missing="$missing PyQt6(python-pyqt6)"

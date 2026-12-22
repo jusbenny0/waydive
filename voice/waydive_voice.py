@@ -451,7 +451,7 @@ class VoiceWindow(QWidget):
         try:
             req = json.loads(bytes(c.readLine()).decode())
         except (json.JSONDecodeError, UnicodeDecodeError):
-            self.reply(c, "go")
+            self.reply(c, "cancel unreadable request")
             return
         if self.proc is None or self.stopped:  # stopped meanwhile
             self.reply(c, "cancel the user stopped the task")
@@ -617,8 +617,9 @@ class VoiceWindow(QWidget):
         if self.proc is not None or self.transcribing:
             # one task at a time; say so instead of dropping the command silently
             self.add("error", f"Busy with the last task, not started: {text}")
-            self.bar_state("working" if self.proc is not None else "transcribing",
-                           "Still on the last task. Press Stop first.", self.step_suffix())
+            if not self.paused:   # paused: keep Cancel / Continue on the bar
+                self.bar_state("working" if self.proc is not None else "transcribing",
+                               "Still on the last task. Press Stop first.", self.step_suffix())
             return
         if self.listening:          # a typed command wins over the open microphone
             self.listening = False

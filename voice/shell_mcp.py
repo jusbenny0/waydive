@@ -77,9 +77,9 @@ def wait_turn(command: str) -> str | None:
             s.sendall((json.dumps({"kind": "command", "desc": "$ " + command[:80]}) + "\n").encode())
             s.settimeout(3600)
             answer = s.makefile().readline().strip()
-    except OSError:
-        return None
-    return None if answer in ("go", "") else answer
+    except OSError as e:
+        return f"cancel the voice bar did not answer ({e})"   # the bar is the user's: no answer is no
+    return None if answer == "go" else (answer or "cancel the voice bar closed")
 
 
 def _words(command: str) -> list[str]:
@@ -100,8 +100,8 @@ def run_command(args: dict, asker=ask_user) -> tuple[str, bool]:
     if not Path(cwd).is_dir():
         return f"no such folder: {cwd}", True
     # the real files behind relative paths and links: secrets never go to the model
-    real = [os.path.realpath(cwd)] + [os.path.realpath(os.path.join(cwd, os.path.expanduser(w)))
-                                      for w in _words(command)[1:] if not w.startswith("-")]
+    cand = [os.path.join(cwd, os.path.expanduser(w)) for w in _words(command)[1:] if not w.startswith("-")]
+    real = [os.path.realpath(cwd)] + [os.path.realpath(c) for c in cand if os.path.lexists(c)]
     if d.action != "refuse" and any(SECRET.search(r) for r in real):
         log({"command": command, "decision": "refused", "reason": "secret path"})
         return "REFUSED: reads keys, passwords or tokens; the voice window never shows those to the model", True
@@ -116,24 +116,97 @@ def run_command(args: dict, asker=ask_user) -> tuple[str, bool]:
         if not asker(command, d.reason, d.destructive):
             log({"command": command, "decision": "denied", "reason": d.reason})
             return "NOT DONE: the user did not allow this command", True
-    # English, unambiguous output for the model ("22. pro" would be misread); the user's locale is kept elsewhere
+    # English, unambiguous output for the model ("22. pro" would be misread)
     env = {**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "en", "TIME_STYLE": "long-iso"}
+    argv = d.argv if d.argv is not None else ["bash", "-c", command]
+    if d.action == "run":
+        # not asked = not trusted: read-only root, no network, secrets hidden, clean environment
+        argv, env = sandbox(argv, env), None
     try:
-        if d.argv is not None:
-            p = subprocess.run(d.argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_S, stdin=subprocess.DEVNULL, env=env)
-        else:
-            p = subprocess.run(["bash", "-c", command], cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_S,
-                               stdin=subprocess.DEVNULL, env=env)
+        code, out = run_capped(argv, cwd, env)
     except subprocess.TimeoutExpired:
         log({"command": command, "decision": d.action, "result": "timeout"})
         return f"killed after {TIMEOUT_S} s", True
     except OSError as e:
         return f"cannot run: {e}", True
-    out = (p.stdout + (("\n[stderr]\n" + p.stderr) if p.stderr.strip() else "")).strip()
-    if len(out) > MAX_OUT:
-        out = out[:MAX_OUT] + f"\n… ({len(out) - MAX_OUT} more characters cut)"
-    log({"command": command, "decision": d.action, "exit": p.returncode})
-    return f"exit {p.returncode}\n{out}", p.returncode != 0
+    log({"command": command, "decision": d.action, "exit": code})
+    return f"exit {code}\n{out}", code != 0
+
+
+HOME = os.path.expanduser("~")
+# hidden from commands that run without asking (keys, tokens, passwords, browser and chat data, shell history)
+HIDDEN = [".ssh", ".gnupg", ".password-store", ".pki", ".aws", ".kube", ".docker", ".netrc", ".git-credentials",
+          ".gitconfig", ".config/git", ".pgpass", ".npmrc", ".pypirc", ".local/share/keyrings", ".local/share/kwalletd",
+          ".mozilla", ".thunderbird", ".config/BraveSoftware", ".config/google-chrome", ".config/chromium",
+          ".config/vivaldi", ".config/microsoft-edge", ".config/opera", ".config/Claude", ".claude", ".claude.json",
+          ".config/gh", ".config/hub", ".config/rclone", ".config/Signal", ".config/discord", ".config/Slack",
+          ".local/share/TelegramDesktop", ".bash_history", ".zsh_history", ".zhistory", ".histfile",
+          ".python_history", ".local/share/fish", ".lesshst", ".node_repl_history", ".sqlite_history",
+          ".local/state/waydive-voice", "Desktop/Tools"]
+
+
+def sandbox(argv: list[str], env: dict) -> list[str]:
+    if not Path("/usr/bin/bwrap").exists():
+        return argv   # (install.sh lists bubblewrap; without it the policy alone decides)
+    b = ["/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+         "--unshare-net", "--unshare-ipc", "--die-with-parent", "--new-session", "--clearenv"]
+    for rel in HIDDEN:
+        path = os.path.join(HOME, rel)
+        if os.path.isdir(path) and not os.path.islink(path):
+            b += ["--tmpfs", path]
+        elif os.path.lexists(path):
+            b += ["--ro-bind", "/dev/null", path]
+    for k in ("PATH", "HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SHELL"):
+        if os.environ.get(k):
+            b += ["--setenv", k, os.environ[k]]
+    for k in ("LC_ALL", "LANGUAGE", "TIME_STYLE"):
+        b += ["--setenv", k, env[k]]
+    return b + ["--", *argv]
+
+
+def _limits():
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))     # 2 GB: no command eats the laptop's RAM
+    resource.setrlimit(resource.RLIMIT_FSIZE, (64 << 20, 64 << 20))
+
+
+def run_capped(argv: list[str], cwd: str, env: dict | None) -> tuple[int, str]:
+    """Run with stdout+stderr read in chunks; past MAX_OUT the command is killed (no 30 s of /dev/zero in memory)."""
+    p = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         env=env, preexec_fn=_limits, start_new_session=True)
+    buf, cut, t0 = bytearray(), False, time.monotonic()
+    import select
+    while True:
+        left = TIMEOUT_S - (time.monotonic() - t0)
+        if left <= 0:
+            _kill(p)
+            raise subprocess.TimeoutExpired(argv, TIMEOUT_S)
+        r, _, _ = select.select([p.stdout], [], [], min(left, 0.5))
+        if not r:
+            if p.poll() is not None:
+                break
+            continue
+        chunk = os.read(p.stdout.fileno(), 65536)
+        if not chunk:
+            break
+        buf += chunk
+        if len(buf) > MAX_OUT * 4:
+            cut = True
+            _kill(p)
+            break
+    code = p.wait()
+    out = buf.decode("utf-8", "replace").strip()
+    if len(out) > MAX_OUT or cut:
+        out = out[:MAX_OUT] + "\n… (output cut)"
+    return code, out
+
+
+def _kill(p):
+    import signal
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 def handle(msg: dict) -> dict | None:
