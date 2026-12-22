@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 VOICE = os.environ.get("WAYDIVE_TTS_VOICE", "en_US-lessac-high")
+SPEAKER = os.environ.get("WAYDIVE_SPEAKER", "")
 VOICE_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "waydive-voice/piper"
 
 
@@ -112,7 +113,8 @@ class Speaker:
                     if self.play is None:
                         self.env = []
                         self.t_play = time.monotonic()
-                        self.play = subprocess.Popen(["pw-play", "--raw", "--rate", str(rate), "--channels", "1",
+                        target = ["--target", SPEAKER] if SPEAKER else []   # WAYDIVE_SPEAKER: a PipeWire node name
+                        self.play = subprocess.Popen(["pw-play", *target, "--raw", "--rate", str(rate), "--channels", "1",
                                                       "--format", "s16", "-"], stdin=subprocess.PIPE,
                                                      stderr=subprocess.DEVNULL)
                     self.env.extend(env)

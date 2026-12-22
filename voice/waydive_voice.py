@@ -52,6 +52,7 @@ ROOT = Path(__file__).resolve().parent.parent
 APP_ID = "waydive-voice"
 SOCKET = f"waydive-voice-{os.getuid()}"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "waydive-voice"
+MIC = os.environ.get("WAYDIVE_MIC", "")
 WAYDIVE_BIN = os.environ.get("WAYDIVE_BIN") or str(ROOT / "rust/target/release/waydive")
 # base.en: 0.44 s for 5.5 s of speech, ~145 MB; large-v3-turbo (3.5 s, ~2 GB) stays optional
 STT_MODEL = os.environ.get("WAYDIVE_STT_MODEL", "base.en")
@@ -147,7 +148,12 @@ class Recorder(QObject):
         import numpy as np
         self._cancel = False
         try:
-            self.proc = subprocess.Popen(["pw-record", "--raw", "--rate", str(vc.RATE), "--channels", "1",
+            # WAYDIVE_MIC: a PipeWire source name, or "<sink>.monitor" to hear what a sink plays; else the default mic
+            if MIC.endswith(".monitor"):
+                target = ["--target", MIC.removesuffix(".monitor"), "-P", "{ stream.capture.sink = true }"]
+            else:
+                target = ["--target", MIC] if MIC else []
+            self.proc = subprocess.Popen(["pw-record", *target, "--raw", "--rate", str(vc.RATE), "--channels", "1",
                                           "--format", "s16", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError as e:
             self.state.emit(f"error:pw-record: {e}")
@@ -566,6 +572,9 @@ class VoiceWindow(QWidget):
         self.bar.update()
 
     def on_rec_state(self, s: str):
+        if s != getattr(self, "_rec_last", ""):
+            self._rec_last = s
+            log_file(f"listen: {s}")
         if s == "speaking":
             self.set_status("Poslouchám… mluvíš")
         elif s.startswith("error:"):
@@ -575,6 +584,7 @@ class VoiceWindow(QWidget):
         self.listening = False
         self.meter.setValue(0)
         if audio is None:
+            log_file("listen: nothing heard")
             if not self.status.text().startswith("Zastaveno"):
                 self.set_status("Nic jsem neslyšel")
                 self.bar_state("idle", "Nothing heard. What should I do?")
