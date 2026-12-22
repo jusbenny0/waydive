@@ -40,5 +40,20 @@ class PathsV2(unittest.TestCase):
             self.assertFalse(a != "arc" and b != "arc")
 
 
+
+class ModelClock(unittest.TestCase):
+    def test_flight_after_idle_gap_is_animated(self):
+        import cursor_paint_v2 as cpv
+        m = cpv.CursorModelV2(start=(0.0, 0.0), seed=1)
+        m.tick(1.0)                      # last tick, then the timer stops
+        m.fly((600.0, 0.0), 30.0)        # 29 s later a new action
+        m.tick(30.016)
+        self.assertLess(m.pos[0], 100, "first frame after idle must not jump to the target")
+        t, xs = 30.016, []
+        while m.path is not None and t < 33:
+            t += 0.016; m.tick(t); xs.append(m.pos[0])
+        self.assertGreater(len(xs), 15)
+        self.assertAlmostEqual(m.pos[0], 600.0, places=3)
+
 if __name__ == "__main__":
     unittest.main()

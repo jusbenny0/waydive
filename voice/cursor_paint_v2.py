@@ -85,6 +85,7 @@ class CursorModelV2:
         self.path = cp.plan(self.pos, target, style, self.rng)
         self.path_clock = 0.0
         self.stopped_at = None
+        self._last = now   # the clock restarts here: after an idle gap the first tick must not jump to the end
 
     def click(self, now: float):
         self.ripples.append((self.pos[0], self.pos[1], now))
@@ -107,7 +108,8 @@ class CursorModelV2:
         self._rate_t0, self._rate_dur = now, (PAUSE_OUT_S if on else PAUSE_IN_S)
 
     def tick(self, now: float):
-        dt = 0.0 if self._last is None else max(0.0, now - self._last)
+        # a stalled or restarted timer never skips the flight: at most 50 ms per tick
+        dt = 0.0 if self._last is None else min(0.05, max(0.0, now - self._last))
         self._last = now
         k = cp.smootherstep((now - self._rate_t0) / self._rate_dur)
         rate = self._rate_from + (self._rate_to - self._rate_from) * k
