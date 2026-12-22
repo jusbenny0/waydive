@@ -821,6 +821,13 @@ def main():
     if a11y_before is False and vc.set_a11y(True):
         log_file("accessibility: switched on for this session (was off)")
         app.aboutToQuit.connect(lambda: vc.set_a11y(False))
+    # Ctrl+C, `kill` or logout: quit through Qt so aboutToQuit runs (a11y back, socket closed)
+    import signal
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda *_: app.quit())
+    tick = QTimer()          # lets Python see the signal while Qt's loop runs
+    tick.timeout.connect(lambda: None)
+    tick.start(250)
     w = VoiceWindow()
     if "--panel" in args:
         w.show()

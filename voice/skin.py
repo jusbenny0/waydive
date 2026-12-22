@@ -30,6 +30,7 @@ import cursor_paint_v2
 # Agent cursor motion: "v2" (default since 22. 12.: one B-spline per flight,
 # smootherstep timing, comet trail, soft pause) or "v1" (the first animation).
 CURSOR_STYLE = os.environ.get("WAYDIVE_CURSOR_STYLE", "v2")
+TRACE = open(os.environ["WAYDIVE_CURSOR_TRACE"], "a", buffering=1) if os.environ.get("WAYDIVE_CURSOR_TRACE") else None
 
 ACCENT = QColor("#FF6FAE")       # Waydive pink (Adam, 21. 12.): live audio, paused, the agent cursor
 ON_ACCENT = QColor("#2B0A1A")    # text and icons on the accent
@@ -186,6 +187,7 @@ class TopBar(QWidget):
     def layout_text(self, d: dict, w: float) -> tuple[QTextLayout, int]:
         x, narrow, wide = self.text_box(d, w)
         suffix = "You have the mouse" if self.state == "paused" else self.suffix
+        suffix = suffix.replace(" ", "\u00a0")   # "16.4 s", "Step 2" never break inside
         full = d["text"] + ("\u2003" + suffix if suffix else "")
         lay = QTextLayout(full, _font(20, QFont.Weight.Medium))
         opt = QTextOption()
@@ -545,7 +547,11 @@ class CursorDriver(QObject):
         return m.path is not None or bool(m.ripples) or bool(m.trail) or fading
 
     def _tick(self):
-        self.model.tick(self.now())
+        now = self.now()
+        self.model.tick(now)
+        if TRACE is not None:   # WAYDIVE_CURSOR_TRACE=file: one line per frame, to check smoothness
+            x, y = self.model.pos
+            TRACE.write(f"{time.monotonic():.5f} {now:.5f} {x:.2f} {y:.2f} {int(self.model.path is not None)}\n")
         self._repaint()
         if not self.busy():
             self.timer.stop()
