@@ -136,3 +136,12 @@ folders and reach other windows.
 - Send `summary.txt` (and `popup.txt` + `shot-3.png`) to whoever reviews the run.
 - Fix what failed on the work branch; write results into `docs/rust-plan.md`.
 - Merge to `main` only after the owner's yes.
+
+## Nested KWin (rule since 22. 12. 2026)
+
+Run a nested `kwin_wayland --virtual` only through `scripts/nested-kwin.sh -- COMMAND`. It gives the
+nested KWin its own D-Bus session, runtime, config, data and cache dirs (set before the bus daemon
+starts, so activated services such as portals get them too), runs it under a 1.5 GB memory cap and
+checks afterwards that the real KWin shortcut component is still active (exit 3 if not).
+A nested KWin on the real session bus once took over kglobalaccel's `kwin` component and left
+Alt+Tab dead after it exited.
