@@ -16,25 +16,30 @@ move the mouse or type, Waydive stops and waits (Zrušit / Pokračovat).
 |---|---|---|
 | Bar | `skin.TopBar`, a wlr-layer-shell surface (top layer, anchored top, no keyboard focus) through LayerShellQt called with ctypes (`layer_shell.py`) | never steals the focus from the window Waydive works in; checked in a nested, isolated KWin (`kwin_wayland --virtual`, own runtime dir and D-Bus): 3 layer surfaces, bar at the top centre |
 | States | listening (level bars + "Mluv, ticho = konec"), transcribing, working (current tool), speaking, done, error, paused | hides after 8 s of nothing; the shortcut brings it back; a click on the text opens the log panel |
-| Waydive cursor | `skin.CursorDriver` + one click-through overlay per screen (layer-shell overlay); `cursor_path`: bezier arc, every third click a loop or a figure eight, then a short calm approach that ends exactly on the target (unit tested); trail fades with ease-out after it stops; ripple on click; 60 fps timer, drawing only | the real pointer is moved by waydive itself. Only a click waits for the cursor to land: 0.2–0.6 s, with a loop or figure eight (every third click) up to 1.4 s; typing, keys and scrolling do not wait. `WAYDIVE_CURSOR=off` removes it |
+| Waydive cursor | `skin.CursorDriver` + one click-through overlay per screen (layer-shell overlay). Motion v2 (default, `cursor_path_v2.py` / `cursor_paint_v2.py`, see `CURSOR-MOTION-V2.md`): one cubic B-spline per flight (no kinks), smootherstep timing, a flourish only on 360–1100 px moves and about one in eight, never twice in a row; comet trail of the last 0.34 s; ripple 5 → 34 px in 0.62 s; pause greys it softly and eases the flight to a stop. `WAYDIVE_CURSOR_STYLE=v1` brings back the old motion | plain moves ≤ 0.58 s, flourishes ≤ 1.15 s, ends exactly on the target (unit tested, 288 random paths). Typing, keys and scrolling do not wait. `WAYDIVE_CURSOR=off` removes it |
 | Presence | waydive (`presence.rs`, env `WAYDIVE_PRESENCE_SOCK`) sends one JSON line before every input (after the safety check, also in a dry run) and waits for `go` / `cancel` | the cursor flies first, then `go`; while paused the answer waits; Stop answers `cancel` and the action is not done. Without the socket nothing waits (other uses of waydive unchanged) |
 | User first | an action held while paused is not done after Pokračovat: waydive gets `cancel` ("the screen may have changed: observe again") and the model looks again, so nothing lands in a window the user opened meanwhile. `input_watch.py` reads `/dev/input/event*` (user in group `input`), counts key/button presses and pointer movement over ~30 px in 0.5 s; waydive's own virtual device is skipped by name; no key codes are kept | checked 21. 12. on this computer: real input activity paused a running task and the click waited. Approving a zenity dialog also counts as activity, so the task pauses after it |
 | Speech to text | faster-whisper `base.en`, int8, CPU, English (Adam, 21. 12.); `WAYDIVE_STT_MODEL=large-v3-turbo` as an optional fallback | base.en: 5.5 s of speech in 0.44 s, model 145 MB, ~510 MB for the whole process; large-v3-turbo: 3.5 s, ~2.1 GB. Transcription through the Claude subscription is not possible in a supported way: Claude Code's dictation uses an undocumented websocket with its own OAuth login, and `claude -p` / the API take no audio |
 | Spoken answer | piper 1.9 (`piper-tts` in the venv) with `en_US-lessac-high` → `pw-play` | 0.6 s to synthesize 5.5 s of speech; Whisper transcribed it back word for word (ryan-high misheard "PDF"). Mute button; Stop or a new command cuts it |
 | Model | `claude -p --model claude-haiku-5-5` (the user's Claude Code login) | `--tools ""` (no built-in shell or file edits), `--strict-mcp-config`, allowed: `mcp__waydive`, `mcp__waydive-shell` |
 | Terminal | `shell_mcp.py`, tool `run_command`, policy `shell_policy.py` | read-only commands (ls, df, free, git status/log, pacman -Q, journalctl, find without -delete/-exec …) run at once; anything else asks in a zenity dialog (default No, 60 s = No, marked when it may delete or change data); sudo, su, dd, mkfs, curl, wget, ssh … are refused; 30 s limit, 4000 characters of output, local log `shell.log` |
-| Dialogs | waydive refuses any action in a confirmation dialog (zenity, "Confirm action", "Waydive: potvrď …") | so the model cannot answer its own confirmation |
+| Dialogs | waydive refuses any action in a confirmation dialog (zenity, "Confirm action", "Waydive: confirm …", older "Waydive: potvrď …") | so the model cannot answer its own confirmation |
+| Accessibility | at start the bar switches the AT-SPI bus on (`org.a11y.Status IsEnabled`) if it is off and switches it back off when it quits (also on Ctrl+C, `kill`, logout); apps it starts never inherit `NO_AT_BRIDGE` | waydive reads windows through AT-SPI; with it off, apps were invisible to the tree |
 
 ### Use
 
 ```sh
-voice/install.sh                         # venv (faster-whisper, piper), Czech voice, ~/.local/bin/waydive-voice, menu entry
-voice/install.sh --shortcut Meta+Alt+V   # also writes the KDE shortcut (applies after re-login)
+voice/install.sh                         # everything: checks, waydive build if missing, venv, base.en, voice, menu entry, Meta+Alt+V
+voice/install.sh --shortcut Meta+Shift+Space   # another key (set at once, also on a re-run)
+voice/install.sh --no-shortcut
 waydive-voice                            # show the bar and listen
 waydive-voice --toggle                   # for the shortcut: listen / finish listening / stop
-waydive-voice --say "otevři Stažené"     # typed command
+waydive-voice --say "open Downloads"     # typed command
 waydive-voice --panel                    # the log panel (also: click the bar)
 WAYDIVE_DRY_RUN=1 waydive-voice          # tools see the desktop but change nothing
+WAYDIVE_SCREEN=eDP-1                     # bar and cursor on one output (else all outputs)
+WAYDIVE_MIC=<source> WAYDIVE_SPEAKER=<sink>   # other mic / speaker; WAYDIVE_MIC=<sink>.monitor records what a sink plays
+WAYDIVE_CURSOR_TRACE=file                # one line per cursor frame (time, position) to check smoothness
 ```
 
 Logs stay local: `~/.local/state/waydive-voice/log.txt` and `shell.log`.
@@ -111,4 +116,19 @@ huggingface.co/nvidia/parakeet-tdt-0.6b-v3.
   fluent-filled (MIT), tabler-filled (MIT), iconoir (MIT), heroicons-solid (MIT), lucide (ISC). A missing file falls
   back to phosphor. Cursor hotspot measured for tabler and phosphor; other sets use 13 % of the box. Tabler has no filled speaker icons, so a filled Tabler set would be mixed: the default is the all-outline one.
 - `WAYDIVE_SCREEN=eDP-1` keeps the bar and the agent cursor on one output (checked live on eDP-1 on 21. 12.: bar at the top centre, cursor flight, click, pause, wrapped answer with time; a real dry-run question answered in 1.8 s).
-- Not done yet: height and cross-fade animations (the bar changes size at once), the speaker ring follows no TTS level.
+- The bar's height eases in 160 ms (OutCubic) when the text grows or shrinks. While the answer is read aloud a ring around
+  the speaker button follows the loudness of the voice (RMS per 20 ms of the piper audio, synced to `pw-play`).
+- The step number and the time ("Step 2", "16.4 s") never break inside.
+
+### Checked 22. 12.
+
+* `install.sh` from scratch with an empty HOME and a fresh worktree: 14 s with the pip cache (venv, base.en, lessac-high,
+  link, menu entry); the installed app answered a question in 1.5 s. On this computer the shortcut Meta+Alt+V is active
+  in kglobalaccel without re-login; a re-run with another key changes it. A missing `kdotool` stops with a list.
+* Whole chain without a real mic: a spoken WAV played into a virtual PipeWire sink, recorded by the app
+  (`WAYDIVE_MIC=wdvmic.monitor`) → base.en "How much free disk space do I have?" (0.3 s) → Haiku → `df -h /home`
+  → answer spoken into a second virtual sink; whisper heard the spoken answer back word for word. 1.8 s from transcript to answer.
+* Cursor timing in an isolated nested KWin (2048 × 1280): 60 fps ticks, median 16.0 ms, p95 16.8 ms, paint ≤ 5 ms;
+  one or two stalls of 40–170 ms per 22 s run in the software-rendered virtual compositor (not in paint). Within flights
+  the speed changes smoothly (largest frame-to-frame change of acceleration 1.5–4 % of peak speed). This measures the
+  paint loop, not what the real screen presents.
