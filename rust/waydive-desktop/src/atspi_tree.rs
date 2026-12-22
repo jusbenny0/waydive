@@ -412,6 +412,17 @@ impl Reader {
         out
     }
 
+    /// Does the window have keyboard focus (AT-SPI `active` on its frame), and the height of its
+    /// title bar (frame height minus client height). None when the app is not on the a11y bus.
+    pub async fn focus_state(&self, pid: u32, title: &str, frame: Rect) -> Result<Option<(bool, Option<f64>)>> {
+        let Some(app) = self.find_app(pid).await? else { return Ok(None) };
+        let Some(top) = self.active_frame(&app, title).await? else { return Ok(None) };
+        let p = self.proxy(&top).await?;
+        let active = state_names(p.get_state().await?).contains("active");
+        let deco = self.extents(&top).await.map(|c| frame.h - c.h).filter(|d| (10.0..=80.0).contains(d));
+        Ok(Some((active, deco)))
+    }
+
     pub async fn snapshot(&self, pid: u32, title: &str, wm_class: &str, frame: Rect, limits: &Limits) -> Result<Snapshot> {
         let mut snap = Snapshot { window_title: title.into(), app: wm_class.into(), ..Default::default() };
         let Some(app) = self.find_app_waiting(pid).await? else { return Ok(snap) };

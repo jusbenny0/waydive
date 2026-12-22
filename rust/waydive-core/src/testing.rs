@@ -33,6 +33,8 @@ pub struct Fake {
     pub popup: usize,
     /// Window that becomes active right after the next screenshot.
     pub switch_after_shot: Arc<M<Option<WindowInfo>>>,
+    /// Keyboard focus answers, used front to back (the last one repeats); empty = unknown.
+    pub focus: Arc<M<Vec<(bool, Option<f64>)>>>,
 }
 
 impl Fake {
@@ -116,6 +118,10 @@ impl Platform for Fake {
     fn activate(&mut self, w: &str) -> PResult<()> {
         self.log(format!("activate {w}"));
         Ok(())
+    }
+    fn keyboard_focus(&mut self, _: &WindowInfo) -> Option<(bool, Option<f64>)> {
+        let mut f = self.focus.lock().unwrap();
+        if f.len() > 1 { Some(f.remove(0)) } else { f.first().cloned() }
     }
     fn screenshot(&mut self, win: &WindowInfo, _: Option<u32>) -> PResult<Capture> {
         self.log("screenshot".into());

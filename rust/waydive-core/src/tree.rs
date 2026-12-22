@@ -121,6 +121,8 @@ pub struct Snapshot {
     /// The first `popup_nodes` nodes belong to an open popup (menu, combo
     /// list) of the same application, listed first because it is on top.
     pub popup_nodes: usize,
+    /// KWin calls the window active but it has no keyboard focus (AT-SPI frame not `active`).
+    pub no_keyboard: bool,
 }
 
 impl Snapshot {
@@ -138,6 +140,9 @@ impl Snapshot {
 
     pub fn render(&self, limit: Option<usize>) -> String {
         let mut lines = vec![format!("window: {} app: {}", py_repr(&self.window_title), self.app)];
+        if self.no_keyboard {
+            lines.push("keyboard: this window does not have the keyboard yet; keys and paste click its title bar first".into());
+        }
         if self.popup_nodes > 0 {
             lines.push(format!("popup open: [1]..[{}] are in it (Escape closes it)", self.popup_nodes));
         }

@@ -48,7 +48,9 @@ General: one action, then read the returned tree. Prefer element ids or click_te
 over coordinates. Menus: click the menu name (e.g. 'Zobrazit'/'View'), then the item;
 an open menu is listed first in observe ('popup open'). Escape closes menus and
 dialogs. Ctrl+L focuses an address/location bar in most apps. If a click seems to do
-nothing, observe again: the UI may still be loading (wait_for)."),
+nothing, observe again: the UI may still be loading (wait_for). Close a menu you
+opened before you finish. If another window comes to the front mid-task, focus_window
+back to your window and observe; never act in the other one."),
     ("dolphin", "\
 Dolphin (file manager, id org.kde.dolphin):
 - Open a folder: open_path('Stažené' | '~/Projekty' | '/tmp') opens it in Dolphin.

@@ -131,6 +131,12 @@ impl Platform for LinuxPlatform {
         self.rt.block_on(reader.snapshot(pid, &title, &class, frame, &limits)).map_err(|e| e.to_string())
     }
 
+    fn keyboard_focus(&mut self, win: &WindowInfo) -> Option<(bool, Option<f64>)> {
+        self.reader().ok()?;
+        let reader = self.reader.as_ref().unwrap();
+        self.rt.block_on(reader.focus_state(win.pid, &win.title, win.frame)).ok().flatten()
+    }
+
     fn do_default_action(&mut self, node: &Node) -> Option<String> {
         self.reader().ok()?;
         let reader = self.reader.as_ref().unwrap();

@@ -157,6 +157,9 @@ class TopBar(QWidget):
             live = ""
         d = dict(left="", left_accent=False, text=t, dim=False, live=live, chev=s in ("working", "speaking", "done", "error"),
                  stop={"listening": "on", "transcribing": "solid", "working": "solid", "speaking": "solid"}.get(s, "off"))
+        if s in ("done", "error"):
+            d["stop"] = "hidden"          # nothing to stop: no grey button
+
         if s == "idle":
             d["text"] = t or "What should I do?"
         elif s == "listening" and not t:
@@ -165,12 +168,14 @@ class TopBar(QWidget):
             d.update(text="Thinking…", dim=True)
         elif s == "working":
             d["left"] = "cursor"
+        elif s == "speaking":
+            d["left"] = "speaker"         # same place as the working icon: the text does not jump
         elif s == "done":
             d["left"] = "check"
         elif s == "error":
             d["left"] = "warning"
         elif s == "paused":
-            d.update(left="pause", left_accent=True, text="Waydive is working right now")
+            d.update(left="pause", left_accent=True, text="Paused")
         return d
 
     def text_box(self, d: dict, w: float) -> tuple[float, float, float]:
@@ -178,7 +183,9 @@ class TopBar(QWidget):
         if self.state == "paused":
             right = w - self.PAD_R - 124 - self.GAP - 104 - self.GAP
         else:
-            right = w - self.PAD_R - self.STOP_W - 3 * self.GAP - 2 * self.BTN
+            right = w - self.PAD_R - 2 * self.GAP - 2 * self.BTN
+            if d["stop"] != "hidden":
+                right -= self.STOP_W + self.GAP
             if d["chev"]:
                 right -= 44
         x = 76 if d["left"] else self.PAD_L
@@ -271,8 +278,9 @@ class TopBar(QWidget):
             self.pill(p, right, cy, "Cancel", "cancel", "ghost", 104)
         else:
             stop = d["stop"]
-            right = self.pill(p, right, cy, "Stop", "stop", {"solid": "solid", "on": "normal", "off": "off"}[stop],
-                              self.STOP_W, "stop") - self.GAP
+            if stop != "hidden":
+                right = self.pill(p, right, cy, "Stop", "stop", {"solid": "solid", "on": "normal", "off": "off"}[stop],
+                                  self.STOP_W, "stop") - self.GAP
             self.circle(p, right - self.BTN / 2, cy, "speaker-muted" if self.muted else "speaker", "mute",
                         d["live"] == "speaker")
             right -= self.BTN + self.GAP

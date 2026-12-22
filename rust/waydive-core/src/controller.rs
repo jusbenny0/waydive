@@ -84,6 +84,11 @@ pub trait Platform: Send {
     fn list_windows(&mut self) -> PResult<Vec<WindowInfo>> {
         Ok(vec![])
     }
+    /// Keyboard focus of `win`: (has focus, title bar height). None when unknown;
+    /// unknown is treated as focused so apps without accessibility still get keys.
+    fn keyboard_focus(&mut self, _win: &WindowInfo) -> Option<(bool, Option<f64>)> {
+        None
+    }
     /// Capture the active window `win` (its frame is the expected area).
     fn screenshot(&mut self, win: &WindowInfo, max_side: Option<u32>) -> PResult<Capture>;
 }
@@ -189,6 +194,7 @@ impl<P: Platform> Controller<P> {
         let win = st.platform.active_window()?;
         let mut snap = st.platform.snapshot(&win, max_nodes)?;
         snap.window_id = win.id.clone();
+        snap.no_keyboard = matches!(st.platform.keyboard_focus(&win), Some((false, _)));
         self.audit.write("observe", json!({"window": win.title, "app": snap.app, "nodes": snap.nodes.len(),
             "seconds": round3(t.elapsed().as_secs_f64())}));
         st.last = Some(snap.clone());
@@ -307,7 +313,11 @@ impl<P: Platform> Controller<P> {
         };
         if let Some(w) = &st.last_window {
             if !snap.window_id.is_empty() && w.id != snap.window_id {
-                return Err(Error::Invalid("the active window changed since the last observation; observe again".into()));
+                return Err(Error::Invalid(format!(
+                    "the active window changed since the last observation (now {}); if that is not the window of the task, \
+                     go back with focus_window, then observe again",
+                    q(&w.title)
+                )));
             }
         }
         snap.by_id(id).cloned().ok_or_else(|| Error::Invalid(format!("no element [{id}] in the last observation")))
@@ -327,6 +337,35 @@ impl<P: Platform> Controller<P> {
             .filter(|n| n.id as usize > snap.popup_nodes && n.bbox.contains(x as f64, y as f64))
             .min_by(|a, b| (a.bbox.w * a.bbox.h).total_cmp(&(b.bbox.w * b.bbox.h)))
             .cloned()
+    }
+
+    /// Keys go only to a window that has the keyboard: KWin can call a window active while no
+    /// surface has keyboard focus (seen 22. 12. after `kdotool windowactivate`). Then one click on
+    /// the middle of the title bar gives it the keyboard; if that is not possible or does not help,
+    /// the action is refused instead of typing blind.
+    fn ensure_keyboard(st: &mut State<P>) -> Result<(), Error> {
+        let Some(win) = st.last_window.clone() else { return Ok(()) };
+        match st.platform.keyboard_focus(&win) {
+            None | Some((true, _)) => Ok(()),
+            Some((false, deco)) => {
+                let Some(h) = deco else {
+                    return Err(Error::Invalid(format!(
+                        "the window {} does not have the keyboard and has no title bar to click; click into it first (click an element), then retry",
+                        q(&win.title)
+                    )));
+                };
+                let (x, y) = ((win.frame.x + win.frame.w / 2.0) as i64, (win.frame.y + h / 2.0) as i64);
+                st.platform.click(x, y, "left", 1)?;
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                match st.platform.keyboard_focus(&win) {
+                    Some((false, _)) => Err(Error::Invalid(format!(
+                        "the window {} still does not have the keyboard after a click on its title bar; nothing was typed. Observe and click into the window first",
+                        q(&win.title)
+                    ))),
+                    _ => Ok(()),
+                }
+            }
+        }
     }
 
     fn focused(st: &State<P>) -> Option<Node> {
@@ -449,6 +488,9 @@ impl<P: Platform> Controller<P> {
                 used = Some("atspi");
             }
         }
+        if used.is_none() && node.is_none() {
+            Self::ensure_keyboard(&mut st)?;
+        }
         if used.is_none() {
             if method == "keys" && crate::keys::is_ascii_typable(text) {
                 st.platform.type_ascii(text)?;
@@ -478,6 +520,7 @@ impl<P: Platform> Controller<P> {
         if let Some(o) = self.dry("key", t0, &desc, json!({})) {
             return Ok(o);
         }
+        Self::ensure_keyboard(&mut st)?;
         st.platform.key(combo)?;
         Ok(self.done("key", t0, desc, json!({})))
     }
@@ -744,6 +787,43 @@ mod tests {
         let e = c.screenshot(None).unwrap_err();
         assert!(e.to_string().contains("changed during the screenshot"));
         assert!(c.click_in_screenshot(10.0, 10.0, false).is_err());
+    }
+
+    #[test]
+    fn keys_never_go_to_a_window_without_the_keyboard() {
+        // unknown focus (no a11y): keys go through as before
+        let (c, f, _, _) = make("dolphin", true, false);
+        c.key("ctrl+a").unwrap();
+        assert_eq!(f.calls(), ["key ctrl+a"]);
+        // no keyboard, title bar 30 px: one click on its middle, then the key
+        let (c, f, _, _) = make("dolphin", true, false);
+        *f.focus.lock().unwrap() = vec![(false, Some(30.0)), (true, Some(30.0))];
+        c.key("ctrl+a").unwrap();
+        assert_eq!(f.calls(), ["click 400,15 left 1", "key ctrl+a"]);
+        // still no keyboard after the click: refused, nothing typed
+        let (c, f, _, _) = make("dolphin", true, false);
+        *f.focus.lock().unwrap() = vec![(false, Some(30.0))];
+        let e = c.key("ctrl+a").unwrap_err().to_string();
+        assert!(e.contains("still does not have the keyboard"), "{e}");
+        assert!(c.type_text("hello", None, false, "auto").is_err());
+        assert!(!f.calls().iter().any(|x| x.starts_with("key") || x.starts_with("paste")), "{:?}", f.calls());
+        // no title bar to click: refused at once
+        let (c, f, _, _) = make("dolphin", true, false);
+        *f.focus.lock().unwrap() = vec![(false, None)];
+        assert!(c.key("enter").unwrap_err().to_string().contains("no title bar"));
+        assert!(f.calls().is_empty());
+        // observe tells the model
+        let (c, f, _, _) = make("dolphin", true, false);
+        *f.focus.lock().unwrap() = vec![(false, Some(30.0))];
+        assert!(c.observe(400).unwrap().render(None).contains("does not have the keyboard"));
+        let (c, _, _, _) = make("dolphin", true, false);
+        assert!(!c.observe(400).unwrap().render(None).contains("keyboard"));
+        // typing by element (AT-SPI insert) does not need the keyboard
+        let (c, f, _, _) = make("dolphin", true, false);
+        *f.focus.lock().unwrap() = vec![(false, None)];
+        c.observe(400).unwrap();
+        c.type_text("x", Some(2), false, "auto").unwrap();
+        assert!(f.calls().iter().any(|x| x.starts_with("insert 2")), "{:?}", f.calls());
     }
 
     #[test]
