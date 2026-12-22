@@ -132,3 +132,16 @@ huggingface.co/nvidia/parakeet-tdt-0.6b-v3.
   one or two stalls of 40–170 ms per 22 s run in the software-rendered virtual compositor (not in paint). Within flights
   the speed changes smoothly (largest frame-to-frame change of acceleration 1.5–4 % of peak speed). This measures the
   paint loop, not what the real screen presents.
+* Live on the real desktop (DP-1, 1920 × 1080 at 1.25, Haiku, real actions, spoken answer into a virtual sink):
+  open KWrite 2.9 s; new document + Czech sentence with diacritics 5.3 s; turn Show Line Numbers off, check, back on
+  8.2 s (left the View menu open, closed afterwards); Firefox in its own temporary profile → example.com → "Learn more"
+  34.7 s (the page body was not in the accessibility tree, so it clicked from a screenshot); pause by moving a test
+  mouse during a task: the held `type_text` was cancelled, the model observed again and redid it, 12.9 s.
+  One miss: "open File, then Edit menu" opened File but not Edit after another app's window took the focus.
+* Two bugs found live and fixed: typing into a Qt app through an element put garbage after Czech text (AT-SPI
+  InsertText length is characters for Qt, bytes for GTK; checked in KWrite and in a GTK entry), and the cursor
+  jumped instead of flying when an action came after an idle pause (the first tick got the whole pause as its step).
+  After the fix the live trace shows animated flights, 60 fps ticks (median 16.0 ms, p95 16.8 ms).
+* Focus: after `kdotool windowactivate` KWin can report the window active while no surface has keyboard focus
+  (no `wl_keyboard.enter`, no AT-SPI `active`); the first real click fixes it. Typing by element (AT-SPI) is not
+  affected; key presses without a click first could go nowhere. Not fixed in code.
