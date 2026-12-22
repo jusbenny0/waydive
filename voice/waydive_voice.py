@@ -663,6 +663,8 @@ class VoiceWindow(QWidget):
             if vc.auth_problem(o):
                 self.saw_auth_problem = True
             for line in vc.describe_event(o):
+                if self.stopped and line.kind in ("error", "result"):
+                    continue   # the tool cut off by Stop reports "Connection closed": not news
                 if line.kind == "say":
                     self.set_status(line.text[:80])
                     self.answer = line.text

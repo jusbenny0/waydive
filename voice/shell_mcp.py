@@ -78,12 +78,14 @@ def run_command(args: dict, asker=ask_user) -> tuple[str, bool]:
         if not asker(command, d.reason, d.destructive):
             log({"command": command, "decision": "denied", "reason": d.reason})
             return "NOT DONE: the user did not allow this command", True
+    # English, unambiguous output for the model ("22. pro" would be misread); the user's locale is kept elsewhere
+    env = {**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "en"}
     try:
         if d.argv is not None:
-            p = subprocess.run(d.argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_S, stdin=subprocess.DEVNULL)
+            p = subprocess.run(d.argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_S, stdin=subprocess.DEVNULL, env=env)
         else:
             p = subprocess.run(["bash", "-c", command], cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_S,
-                               stdin=subprocess.DEVNULL)
+                               stdin=subprocess.DEVNULL, env=env)
     except subprocess.TimeoutExpired:
         log({"command": command, "decision": d.action, "result": "timeout"})
         return f"killed after {TIMEOUT_S} s", True

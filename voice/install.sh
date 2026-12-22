@@ -78,6 +78,16 @@ ln -sf "$d/waydive-voice" "$HOME/.local/bin/waydive-voice"
 } > "$apps/waydive-voice.desktop"
 if command -v kbuildsycoca6 >/dev/null 2>&1; then kbuildsycoca6 >/dev/null 2>&1 || true; fi
 if [ -n "$key" ]; then
+    # the menu entry only gives the default; set the active key now (works on a re-run with another key too)
+    code=$(python3 -c "import sys; from PyQt6.QtGui import QKeySequence as K; k=K(sys.argv[1]); print(k[0].toCombined() if k.count() else '')" "$key" 2>/dev/null || true)
+    if [ -n "$code" ]; then
+        sleep 1
+        busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys \
+            "asa(ai)" 4 waydive-voice.desktop _launch "Waydive Voice" "Waydive Voice" 1 1 "$code" >/dev/null 2>&1 \
+            || echo "Note: could not set the shortcut now; set it in System Settings > Shortcuts > Waydive Voice."
+    else
+        echo "Note: '$key' is not a valid key (e.g. Meta+Alt+V); set it in System Settings > Shortcuts."
+    fi
     echo "Shortcut: $key (press it to talk; press again to stop). Change it in System Settings > Shortcuts > Waydive Voice."
 fi
 echo "Installed. Start: waydive-voice, the menu entry 'Waydive Voice' or the shortcut."
