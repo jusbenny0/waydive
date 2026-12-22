@@ -18,13 +18,18 @@ import time
 from collections import deque
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QObject, QPointF, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
 from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QFontMetricsF, QImage, QPainter, QPainterPath,
                          QPen, QTextCharFormat, QTextLayout, QTextOption)
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QWidget
 
 import cursor_path as cp
+import cursor_paint_v2
+
+# Agent cursor motion: "v2" (default since 22. 12.: one B-spline per flight,
+# smootherstep timing, comet trail, soft pause) or "v1" (the first animation).
+CURSOR_STYLE = os.environ.get("WAYDIVE_CURSOR_STYLE", "v2")
 
 ACCENT = QColor("#FF6FAE")       # Waydive pink (Adam, 21. 12.): live audio, paused, the agent cursor
 ON_ACCENT = QColor("#2B0A1A")    # text and icons on the accent
@@ -127,6 +132,10 @@ class TopBar(QWidget):
         self._buttons: list[tuple[QRectF, str]] = []
         self._hover = ""
         self.setMouseTracking(True)
+        self.h_shown = 0.0         # bar height as drawn; eases to the text's height in 160 ms
+        self._h_anim = QVariantAnimation(self, duration=160)
+        self._h_anim.setEasingCurve(QEasingCurve(QEasingCurve.Type.OutCubic))
+        self._h_anim.valueChanged.connect(self._on_h)
         self._relayout()
 
     # ---------------------------------------------------------- layout
@@ -208,7 +217,19 @@ class TopBar(QWidget):
 
     def _relayout(self):
         h = min(self.bar_height(), self.max_height())
-        self.setFixedSize(int(self.width_now() + 2 * self.SX), int(h + self.ST + self.SB))
+        if not self.h_shown or not self.isVisible():
+            self._h_anim.stop()
+            self._on_h(h)
+        elif abs(h - self.h_shown) > 0.5:
+            self._h_anim.stop()
+            self._h_anim.setStartValue(float(self.h_shown))
+            self._h_anim.setEndValue(float(h))
+            self._h_anim.start()
+
+    def _on_h(self, h):
+        self.h_shown = float(h)
+        self.setFixedSize(int(self.width_now() + 2 * self.SX), int(math.ceil(self.h_shown) + self.ST + self.SB))
+        self.update()
 
     def set_state(self, state: str, text: str | None = None, suffix: str = ""):
         self.state = state
@@ -223,7 +244,8 @@ class TopBar(QWidget):
         d = self.spec()
         w = self.width_now()
         lay, n = self.layout_text(d, w)
-        h = min(self.ROW + (n - 1) * self.LINE_H, self.max_height())
+        full = min(self.ROW + (n - 1) * self.LINE_H, self.max_height())
+        h = self.h_shown or full
         rect = QRectF(self.SX, self.ST, w, h)
         p = QPainter(self)
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing
@@ -267,7 +289,7 @@ class TopBar(QWidget):
         x, _, _ = self.text_box(d, w)
         p.setPen(TEXT_DIM if d["dim"] else TEXT)
         top = rect.top() + (self.ROW - self.LINE_H) / 2
-        overflow = (n - 1) * self.LINE_H + self.ROW - h      # taller than the screen: keep the newest lines
+        overflow = (n - 1) * self.LINE_H + self.ROW - full      # taller than the screen: keep the newest lines
         p.setClipRect(rect.adjusted(0, 8, 0, -8))
         lay.draw(p, QPointF(rect.left() + x, top - max(0.0, overflow)))
         p.end()
@@ -475,7 +497,7 @@ class CursorDriver(QObject):
 
     def __init__(self):
         super().__init__()
-        self.model = CursorModel()
+        self.model = cursor_paint_v2.CursorModelV2() if CURSOR_STYLE == "v2" else CursorModel()
         self.overlays: list["CursorOverlay"] = []
         self.t0 = time.monotonic()
         self.timer = QTimer(self, interval=16, timeout=self._tick)
@@ -506,6 +528,8 @@ class CursorDriver(QObject):
     def set_paused(self, on: bool):
         self.model.paused = on
         self._repaint()
+        if self.model.visible:
+            self.timer.start()   # v2 eases the flight clock and the grey in and out
 
     def hide_cursor(self):
         self.model.visible = False
@@ -517,7 +541,8 @@ class CursorDriver(QObject):
 
     def busy(self) -> bool:
         m = self.model
-        return m.path is not None or bool(m.ripples) or bool(m.trail)
+        fading = hasattr(m, "pause_mix") and (0.0 < m.pause_mix < 1.0 or (m.paused and m.pause_mix < 1.0))
+        return m.path is not None or bool(m.ripples) or bool(m.trail) or fading
 
     def _tick(self):
         self.model.tick(self.now())
@@ -545,5 +570,8 @@ class CursorOverlay(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.translate(-self.origin[0], -self.origin[1])
-        paint_cursor(p, self.driver.model, self.driver.now())
+        if CURSOR_STYLE == "v2":
+            cursor_paint_v2.paint_cursor(p, self.driver.model, self.driver.now())
+        else:
+            paint_cursor(p, self.driver.model, self.driver.now())
         p.end()

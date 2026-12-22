@@ -320,6 +320,7 @@ class VoiceWindow(QWidget):
         self.user_active.connect(self.on_user_active)
         self.watch = InputWatch(on_active=lambda: self.user_active.emit())
         self.hide_timer = QTimer(self, singleShot=True, interval=HIDE_AFTER_S * 1000, timeout=self.maybe_hide_bar)
+        self.ring_timer = QTimer(self, interval=33, timeout=self.ring_tick)
 
         self.poll = QTimer(self, interval=700, timeout=self.track_foreign)
         self.poll.start()
@@ -386,7 +387,19 @@ class VoiceWindow(QWidget):
         if self.muted:
             self.speaker.stop()
 
+    def ring_tick(self):
+        """Speaker ring follows the loudness of the answer being read (attack fast, release slow)."""
+        v = self.speaker.level()
+        k = 0.55 if v > self.bar.level else 0.18
+        self.bar.level += (v - self.bar.level) * k
+        self.bar.update()
+
     def on_tts_state(self, st: str):
+        if st == "speaking":
+            self.ring_timer.start()
+        else:
+            self.ring_timer.stop()
+            self.bar.level = 0.0
         if st == "speaking" and self.proc is None:
             self.bar_state("speaking", self.answer)
         elif st == "done" and self.proc is None and not self.listening:
@@ -550,6 +563,7 @@ class VoiceWindow(QWidget):
     def on_level(self, db: float):
         self.meter.setValue(int(max(0, db + 60)))
         self.bar.level = max(0.0, min(1.0, (db + 55) / 40))
+        self.bar.update()
 
     def on_rec_state(self, s: str):
         if s == "speaking":
@@ -789,6 +803,14 @@ def main():
     QLocalServer.removeServer(SOCKET)
     server = QLocalServer()
     server.listen(SOCKET)
+    # Apps only join the accessibility tree if it is on when they start (GTK) or
+    # while they run (Qt); waydive reads windows through it. Keep it on while the
+    # voice bar runs and give it back as it was.
+    os.environ.pop("NO_AT_BRIDGE", None)
+    a11y_before = vc.a11y_enabled()
+    if a11y_before is False and vc.set_a11y(True):
+        log_file("accessibility: switched on for this session (was off)")
+        app.aboutToQuit.connect(lambda: vc.set_a11y(False))
     w = VoiceWindow()
     if "--panel" in args:
         w.show()

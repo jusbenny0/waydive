@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 VOICE = os.environ.get("WAYDIVE_TTS_VOICE", "en_US-lessac-high")
@@ -25,6 +26,22 @@ def clean_for_speech(text: str) -> str:
     return t[:400]
 
 
+def envelope(data: bytes, rate: int) -> list[float]:
+    """RMS of each 20 ms block of s16 mono audio, mapped from -50..-10 dBFS to 0..1."""
+    import array
+    import math
+    a = array.array("h")
+    a.frombytes(data[: len(data) // 2 * 2])
+    n = max(1, rate // 50)
+    out = []
+    for i in range(0, len(a), n):
+        blk = a[i:i + n]
+        rms = math.sqrt(sum(x * x for x in blk) / len(blk)) / 32768 if blk else 0.0
+        db = 20 * math.log10(rms) if rms > 0 else -100.0
+        out.append(max(0.0, min(1.0, (db + 50) / 40)))
+    return out
+
+
 class Speaker:
     def __init__(self, on_state=None):
         self.on_state = on_state or (lambda s: None)
@@ -33,6 +50,8 @@ class Speaker:
         self.play: subprocess.Popen | None = None
         self._gen = 0
         self._lock = threading.Lock()
+        self.env: list[float] = []      # loudness 0..1 per 20 ms of the answer being played
+        self.t_play: float | None = None
 
     def model_path(self) -> Path:
         return VOICE_DIR / f"{VOICE}.onnx"
@@ -89,10 +108,14 @@ class Speaker:
                 for rate, data in self._chunks(voice, text):
                     if gen != self._gen:
                         break
+                    env = envelope(data, rate)
                     if self.play is None:
+                        self.env = []
+                        self.t_play = time.monotonic()
                         self.play = subprocess.Popen(["pw-play", "--raw", "--rate", str(rate), "--channels", "1",
                                                       "--format", "s16", "-"], stdin=subprocess.PIPE,
                                                      stderr=subprocess.DEVNULL)
+                    self.env.extend(env)
                     self.play.stdin.write(data)
                 if self.play is not None:
                     self.play.stdin.close()
@@ -101,8 +124,18 @@ class Speaker:
                 pass
             finally:
                 self.play = None
+                self.t_play = None
                 if gen == self._gen:
                     self.on_state("done")
+
+    def level(self) -> float:
+        """Loudness of what is heard right now (0..1), for the speaker ring."""
+        t0 = self.t_play
+        if t0 is None:
+            return 0.0
+        i = int((time.monotonic() - t0 - 0.08) / 0.02)   # pw-play starts ~80 ms after the first write
+        env = self.env
+        return env[i] if 0 <= i < len(env) else 0.0
 
     def stop(self):
         self._gen += 1

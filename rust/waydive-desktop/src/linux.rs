@@ -104,6 +104,9 @@ pub fn ascii_combo(c: char) -> Option<String> {
 fn spawn_detached(cmd: &[&str]) -> PResult<()> {
     let mut c = Command::new(cmd[0]);
     c.args(&cmd[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // Claude sessions set NO_AT_BRIDGE=1; a GTK app started with it never joins
+    // the accessibility bus, so waydive could not read it afterwards.
+    c.env_remove("NO_AT_BRIDGE");
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

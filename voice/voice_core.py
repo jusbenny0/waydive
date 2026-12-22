@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import math
 import os
 from dataclasses import dataclass, field
@@ -135,11 +136,34 @@ def claude_args(text: str, mcp_file: str, resume: str | None = None, model: str 
 # Variables a parent Claude Code session sets; inherited by a child `claude`
 # they make it use the parent's host auth (seen 21. 12.: "OAuth session expired").
 _DROP_PREFIXES = ("CLAUDE_CODE_", "CLAUDE_AGENT_SDK", "CLAUDE_DESKTOP_", "CLAUDE_PREVIEW_")
-_DROP = {"CLAUDECODE", "ANTHROPIC_BASE_URL", "CLAUDE_PID", "CLAUDE_EFFORT"}
+_DROP = {"CLAUDECODE", "ANTHROPIC_BASE_URL", "CLAUDE_PID", "CLAUDE_EFFORT",
+         # set in Claude sessions: GTK apps that waydive launches would then never join the a11y bus
+         "NO_AT_BRIDGE"}
 
 
 def child_env(env: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in env.items() if k not in _DROP and not k.startswith(_DROP_PREFIXES)}
+
+
+def a11y_enabled() -> bool | None:
+    """org.a11y.Status IsEnabled of this session (None if the bus cannot be asked)."""
+    try:
+        out = subprocess.run(["busctl", "--user", "get-property", "org.a11y.Bus", "/org/a11y/bus",
+                              "org.a11y.Status", "IsEnabled"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.strip().endswith("true")
+
+
+def set_a11y(on: bool) -> bool:
+    try:
+        return subprocess.run(["busctl", "--user", "set-property", "org.a11y.Bus", "/org/a11y/bus",
+                               "org.a11y.Status", "IsEnabled", "b", "true" if on else "false"],
+                              capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def _short(v, n: int = 60) -> str:
